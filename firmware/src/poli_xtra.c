@@ -7,7 +7,8 @@
  * CLOCK  24 per quarter note. Internal tempo 40..240 BPM (SEQ window K1) from the millisecond clock, or the
  *        MIDI clock while one arrives (an F8 in the last 500 ms; the tempo is poli_nav.c's measured one). The
  *        transport (PLAY, or MIDI Start / Continue / Stop) runs the sequencer and the drum track; the
- *        arpeggiator follows the clock whenever it is on and a note is held.
+ *        arpeggiator follows the clock whenever it is on and a note is held. v1.3d: it steps on the same grid as the
+ *        sequencer (tick % RATE == 0), starts again on beat 1 at PLAY / MIDI Start, and its first key waits for the grid.
  * ARP    plays the held keys (keybed, and MIDI notes on the receive channel) one at a time: UP, DOWN, UP-DN,
  *        RANDOM, ORDER (as pressed); 1..3 octaves; RATE 1/4..1/32 with triplets; GATE 5..100 % (100 = legato,
  *        no new attack). The first key sounds at once. While it is on, the keys do not play the voice
@@ -29,7 +30,7 @@ xf_stat_t xf_st;                           /* core 1 writes, main reads */
 
 enum { XW_ARP = 0, XW_SEQ, XW_DRUM, XW_DLY, XW_REV, XW_WAND, XW_DRIFT, XW_GROOVE, XW_GEN, XW_DFX, XW_PERF, XW_STEP, XW_N };
 /* (Wander-Drift: 5..7; Drift-Full: 8 GENERATE, 9 DRUM FX, 10 PERFORM; Drum-Step: 11 DRUM STEP; Parity: PAD REC is
- * 12 and CLASSIC ARP 13, poli_xtra.h) */
+ * 12; v1.3: DRUM SOUND 13, poli_xtra.h) */
 enum { XT_SEQ_N = 64, XT_HELD_N = 12 };       /* Seq64 (22 Nov 2026): 64 sequencer steps (was 16) */
 enum { XT_SEQ_DEF_N = 16 };                    /* the power-on pattern's steps; 17..64 start as rests */
 static const uint8_t XT_RATE_CLK[7] = { 24, 16, 12, 8, 6, 4, 3 };              /* 1/4 1/4T 1/8 1/8T 1/16 1/16T 1/32 */
@@ -72,10 +73,11 @@ static struct {
     uint8_t arp_note, seq_note, prev_note;       /* sounding (255 = none) */
     uint32_t arp_off_ms, seq_off_ms;
     uint8_t arp_off_pend, seq_off_pend;
-    uint32_t arp_cnt, arp_i, rng;
+    uint32_t arp_g, arp_i, rng;                  /* v1.3d: arp_g = the arp's tick count while the transport is stopped (xt_gtick) */
     uint8_t run, rec, rec_cur;
     uint32_t tick_n, acc_q8, last_ms, ext_ms;
     uint8_t ext, ext_start;
+    uint8_t arm_n, arm_v;                        /* v1.3d: the first key waiting for its grid step: note (255 = none), velocity */
     uint32_t prev_keys;
     uint8_t seq_pos, drum_pos;
     uint8_t c2;                                  /* core 1's state, from volt.c (poli_c2fx.c XF_C2_*) */
@@ -117,25 +119,17 @@ xf_patch_t xf_patch[XF_DI] XT_KEEP;
 #if POLI_PADREC
 void xtra_padrec_follow_user(void);              /* poli_padrec.inc (end of this file) */
 #endif
-#if POLI_ARP
-void xtra_carp_toggle(void);                     /* (end of this file) */
-#endif
 
 /* ---- settings */
-#if POLI_PADREC || POLI_ARP
-/* Parity (23 Nov 2026): PAD REC (12) and CLASSIC ARP (13) keep their settings in their own modules */
-#if POLI_ARP
-static int xt_carp_lo(int i);
-static int xt_carp_hi(int i);
-static int xt_carp_get(int i);
-#endif
+#if POLI_PADREC
+/* Parity (23 Nov 2026): PAD REC (12) keeps its settings in its own module */
 int xtra_lo(int w, int i)
 {
 #if POLI_PADREC
     if (w == XW_PADREC) return xtra_padrec_lo(i);
 #endif
-#if POLI_ARP
-    if (w == XW_CARP) return xt_carp_lo(i);
+#if POLI_DRUMSND
+    if (w == XW_DSND) return 0;
 #endif
     return (w < 0 || w >= XW_N || i < 0 || i > 3) ? 0 : XT_LO[w][i];
 }
@@ -144,8 +138,8 @@ int xtra_hi(int w, int i)
 #if POLI_PADREC
     if (w == XW_PADREC) return xtra_padrec_hi(i);
 #endif
-#if POLI_ARP
-    if (w == XW_CARP) return xt_carp_hi(i);
+#if POLI_DRUMSND
+    if (w == XW_DSND) return i == 0 ? 16 : i == 1 ? (int)XF_SMP_LIST - 1 : 0;
 #endif
     return (w < 0 || w >= XW_N || i < 0 || i > 3) ? 0 : XT_HI[w][i];
 }
@@ -156,30 +150,43 @@ int xtra_get(int w, int i)
 #if POLI_PADREC
     if (w == XW_PADREC) return xtra_padrec_get(i);
 #endif
-#if POLI_ARP
-    if (w == XW_CARP) return xt_carp_get(i);
+#if POLI_DRUMSND
+    if (w == XW_DSND) return i == 0 ? xtra_dsnd_lane() : i == 1 ? xtra_dsnd_sound() : 0;
 #endif
     return (w < 0 || w >= XW_N || i < 0 || i > 3) ? 0 : xt.k[w][i];
 }
 #else
-int xtra_lo(int w, int i) { return (w < 0 || w >= XW_N || i < 0 || i > 3) ? 0 : XT_LO[w][i]; }
-int xtra_hi(int w, int i) { return (w < 0 || w >= XW_N || i < 0 || i > 3) ? 0 : XT_HI[w][i]; }
+int xtra_lo(int w, int i)
+{
+#if POLI_DRUMSND
+    if (w == XW_DSND) return 0;
+#endif
+    return (w < 0 || w >= XW_N || i < 0 || i > 3) ? 0 : XT_LO[w][i];
+}
+int xtra_hi(int w, int i)
+{
+#if POLI_DRUMSND
+    if (w == XW_DSND) return i == 0 ? 16 : i == 1 ? (int)XF_SMP_LIST - 1 : 0;
+#endif
+    return (w < 0 || w >= XW_N || i < 0 || i > 3) ? 0 : XT_HI[w][i];
+}
 static int xt_step_chance_now(void);
 int xtra_get(int w, int i)
 {
     if (w == XW_STEP && i == 1) return xt_step_chance_now();   /* Drum-Step: CHANCE shows the cell's, live */
+#if POLI_DRUMSND
+    if (w == XW_DSND) return i == 0 ? xtra_dsnd_lane() : i == 1 ? xtra_dsnd_sound() : 0;
+#endif
     return (w < 0 || w >= XW_N || i < 0 || i > 3) ? 0 : xt.k[w][i];
 }
 #endif
-#if POLI_ARP
 int xtra_on(int w)
 {
-    if (w == XW_CARP) return poli_arp_on();      /* Parity: the CLASSIC ARP page shows the classic arp's on / off */
+#if POLI_DRUMSND
+    if (w == XW_DSND) w = XW_DRUM;
+#endif
     return (w < 0 || w >= XW_N) ? 0 : xt.on[w == XW_STEP ? XW_DRUM : w];
 }
-#else
-int xtra_on(int w) { return (w < 0 || w >= XW_N) ? 0 : xt.on[w == XW_STEP ? XW_DRUM : w]; }   /* (DRUM STEP: DRUMS') */
-#endif
 int xtra_running(void) { return xt.run; }
 int xtra_rec(void) { return xt.rec; }
 int xtra_rec_cur(void) { return xt.rec_cur; }
@@ -463,19 +470,33 @@ static void xt_arp_step(uint32_t now)
 {
     uint8_t v = 127;
     int n;
+    xt.arm_n = 255u;                             /* v1.3d: the first key's step has come */
     if (xt.k[XW_ARP][0] >= 5) { xt_wander_step(now); return; }
     n = xtra_arp_note(xt.arp_i++, &v);
     if (n < 0) return;
     xt_arp_fire(now, n, v);
 }
+/* v1.3d beat lock. The arp steps on the clock's own grid: tick % RATE == 0, the sequencer's rule. The tick count is the
+ * transport's (tick_n: beat 1 = tick 0, drums and sequencer step on it) while it runs, and a free count (arp_g) that
+ * carries on from it while it is stopped, so Stop does not move the arp. Inside xt_clock it is the tick being
+ * processed; outside, the tick the next clock will be. */
+static uint32_t xt_gtick(void) { return xt.run ? xt.tick_n : xt.arp_g; }
+#define XT_ARP_WAIT_MAX 6u                       /* the first key waits for its grid step only up to one 16th (6 clocks) */
 static void xt_arp_held_changed(uint32_t now, int was)
 {
-    if (!was && xt.nheld) {                      /* the first key: at once, the clock count starts here */
+    if (!was && xt.nheld) {                      /* the first key */
+        uint32_t rc = XT_RATE_CLK[xt.k[XW_ARP][1]], w = (rc - xt_gtick() % rc) % rc;
         xt.arp_i = 0;
-        xt.arp_cnt = 0;
-        xt_arp_step(now);
+        if (w <= XT_ARP_WAIT_MAX) {              /* the next grid step is near: the note waits for it (on the beat) */
+            xt.arm_n = xt.held[0]; xt.arm_v = xt.hvel[0];
+        } else {                                 /* a slow rate: the note sounds at once, the grid takes over after it */
+            xt.arm_n = 255u;
+            xt_arp_step(now);
+        }
     } else if (was && !xt.nheld) {               /* Arp-Hold: the sounding step finishes (no cut, no click) */
-        uint32_t end = xt.arp_t0 + xt_gate_ms(XT_RATE_CLK[xt.k[XW_ARP][1]], 20);
+        uint32_t end;
+        if (xt.arm_n != 255u) { uint8_t n = xt.arm_n; xt.arm_n = 255u; xt_arp_fire(now, n, xt.arm_v); }   /* let go before its step: it sounds now */
+        end = xt.arp_t0 + xt_gate_ms(XT_RATE_CLK[xt.k[XW_ARP][1]], 20);
         if (xt.arp_note != 255u && (!xt.arp_off_pend || (int32_t)(xt.arp_off_ms - end) > 0)) xt.arp_off_ms = end;
         xt.arp_off_pend = xt.arp_note != 255u;
         xt.sw_a_pend = 0;
@@ -495,7 +516,7 @@ static void xt_chord(void);
 static void xt_key_on(uint8_t n, uint8_t v)
 {
     if (!xt.ndn) xt_chord();                      /* Drift-Full: a new key set = a chord change */
-    if (xt.hold && !xt.ndn && xt.nheld) { xt.nheld = 0; xt.arp_i = 0; }   /* a fresh chord */
+    if (xt.hold && !xt.ndn && xt.nheld) { xt.nheld = 0; xt.arp_i = 0; xt.arm_n = 255u; }   /* a fresh chord */
     xt_dn_add(n);
     xt_held_add(n, v);
     xt.gen++;                                     /* (the ARPEGGIO window shows LATCH n) */
@@ -761,6 +782,7 @@ int xtra_flavour(void) { return xt_flavour(); }
 int xtra_genre(void) { return xt_genre(); }
 static int xt_locked(void) { return xt.k[XW_GEN][3] != 0; }
 int xtra_locked(void) { return xt_locked(); }
+#include "poli_drum_smp_c0.inc"
 /* MUTE / SOLO: the lanes that sound (any SOLO: only the soloed groups) */
 static uint32_t xt_audible(void)
 {
@@ -784,6 +806,7 @@ void xtra_set_lane_state(int g, int s)
 static void xt_hit(uint32_t inst, uint32_t vel, uint32_t pm)
 {
     uint32_t w = xf_par.trw;
+    if (inst >= XF_SMP_BASE) xf_smp_prepare(inst);
     xf_par.trq[w & (XF_TRQ - 1u)] = inst | vel << 8 | pm << 16;
     xf_par.trw = w + 1u;
 }
@@ -846,8 +869,9 @@ static void xt_drum_fire(uint32_t m, uint32_t st)
 #if POLI_PADREC
             if (xtra_padrec_skip_lane((int)l, (int)st)) continue;   /* (a take: the hit just played live) */
 #endif
-            uint32_t in = map[l], pm = 4096u, vel = XT_LANE_VEL[l];
-            if (l == L_KICK) { if (xt.wp.lng && f == KF_808) in = DI_BDL8; pm = XT_KF_KPM[f]; }
+            uint32_t in = xt_lane_inst(l, f), pm = 4096u, vel = XT_LANE_VEL[l];
+            (void)map;
+            if (l == L_KICK) pm = XT_KF_KPM[f];
             if (l == L_COWB) pm = XT_SEMI_Q12[(xt.wp.bell[st >> 3] >> (4u * (st & 7u))) & 15u];
             if (l == L_SNARE && xt.fill_now) vel = xt.fill_hold ? 60u + st * 4u : 40u + (st - 8u) * 12u;   /* rising */
             xt_hit(in, vel, pm);
@@ -1065,7 +1089,7 @@ static void xt_moment(void)
     int c = xt.k[XW_DRIFT][0], mu = xt.k[XW_DRIFT][2], n, i;
     if (xt_locked()) return;
     if (c == 3) { xt_generate_into_user(-1); xt.k[XW_DRUM][0] = XT_PAT_USER; xt_load_wp(); xt.changes++; xt.crash_next = 1; }
-    else if (c) { xt_change(); xt_load_wp(); xt.crash_next = 1; }
+    else if (c) { xt_change(); xt_load_wp(); xt.crash_next = 1; if (!xt_locked()) xt_snd_randomize(xt_genre()); }
     if (mu) { n = XT_MUTN[xt_genre()]; for (i = 0; i < n; i++) if (xt_mut_once(mu == 2)) xt.mutations++; }
     if (xt.k[XW_GEN][2] && xt_drndn(255) < xt.k[XW_GEN][2]) { xt_surprise(); xt.surprises++; }
 }
@@ -1237,6 +1261,7 @@ static int xt_generate_into(xt_pat_t *dst, int style)
         xt.wp_gen = gkeep; xt.wp_style = skeep;
     }
     if (into_user) xt.gens++;
+    if (!xt_locked()) xt_snd_randomize(style);
     return style;
 }
 static void xt_generate_into_user(int style)
@@ -1289,10 +1314,10 @@ static void xt_clock(uint32_t now)
         xtra_padrec_sixteenth(now, (xt.ticks_total / 6u) % 16u, 0);
 #endif
     }
-    if (xt_arp_live()) {
-        if (++xt.arp_cnt >= XT_RATE_CLK[xt.k[XW_ARP][1]]) {
-            xt.arp_cnt = 0;
-            if (xt.k[XW_GROOVE][0] > 50 && xt.k[XW_ARP][1] == 4 && (xt.arp_i & 1u)) {   /* 1/16: every 2nd waits */
+    if (xt_arp_live()) {                         /* v1.3d: on the shared grid, like the sequencer (tick % RATE == 0) */
+        uint32_t g = xt_gtick();
+        if (g % XT_RATE_CLK[xt.k[XW_ARP][1]] == 0u) {
+            if (xt.k[XW_ARP][1] == 4 && xt_swung_tick(g)) {   /* 1/16: the odd 16ths wait (the drums' and sequencer's swung ticks) */
                 xt.sw_a_pend = 1; xt.sw_a_due = now + xt_swing_ms();
             } else xt_arp_step(now);
         }
@@ -1314,9 +1339,9 @@ static void xt_clock(uint32_t now)
 #endif
         } else if (xt.roll_cur && xt.on[XW_DRUM] && xt.c2 == 3 && (xt_audible() >> L_CH & 1u) &&
                  (xt.roll_cur == 1 ? ph == 3u : (ph == 2u || ph == 4u)))   /* hat rolls: 32nds, or a triplet */
-            xt_hit(XT_KF_LANE[xt_flavour()][L_CH], 90u, 4096u);
+            xt_hit(xt_lane_inst(L_CH, xt_flavour()), 90u, 4096u);
         xt.tick_n++;
-    }
+    } else xt.arp_g++;                           /* v1.3d: the arp's own count while stopped */
 }
 
 void xtra_all_off(void)
@@ -1343,10 +1368,8 @@ void xtra_transport(int run)
         xt.tick_n = 0;
         xt.bar = 0;
         xt.acc_q8 = xtra_tick_q8();               /* the first clock comes at the next pass: beat 1 at once */
-        if (xt.on[XW_ARP] && xt.k[XW_ARP][0] == 6 && !xt.nheld) {   /* FROM SEQ: the walk starts with the beat */
-            xt.arp_cnt = (uint32_t)XT_RATE_CLK[xt.k[XW_ARP][1]] - 1u;
-            xt.arp_i = 0;
-        }
+        xt.sw_a_pend = 0;
+        xt.arp_i = 0;                             /* v1.3d: PLAY / MIDI Start: the arp starts again on beat 1 (tick 0), in every mode */
         /* PLAY GEN (DRUM STEP i=2: K3 on the FM-1, K7 on the Elite): a fresh loop into the playing copy only.
          * USER, chance, PATTERN and PAD REC stay put. LOCK and an armed PAD REC skip it. */
         if (xt.k[XW_STEP][2] && !xt_locked() && !xtra_padrec_armed()) {
@@ -1360,6 +1383,7 @@ void xtra_transport(int run)
         }
     } else {
         if (xt.wp_gen) { xt.wp_gen = 0; xt_load_wp(); }   /* STOP: the programmed pattern back at once */
+        xt.arp_g = xt.tick_n;                    /* v1.3d: Stop: the arp's grid carries on from the transport's tick, no jump */
         xt_off(&xt.seq_note);
         xt.seq_off_pend = 0;
         xt_tr_reset();                           /* Drums12-Transpose: STOP */
@@ -1393,6 +1417,8 @@ void xtra_tick(uint32_t now)
     xtra_padrec_poll(now);
 #endif
     xtra_push();
+    xf_oh_now = (int32_t)xt_lane_inst(L_OH, xt_flavour());
+    xf_smp_prefetch();
 }
 
 /* MIDI realtime (any channel): F8 clock, FA start, FB continue, FC stop. poli_nav_midi still sees them (LFO sync) */
@@ -1629,8 +1655,8 @@ static void xt_step_user(void)
 static void xt_step_audition(uint32_t l, uint32_t st)
 {
     int f = xt_flavour();
-    uint32_t in = XT_KF_LANE[f][l], pm = 4096u;
-    if (l == L_KICK) { if (xt.wp.lng && f == KF_808) in = DI_BDL8; pm = XT_KF_KPM[f]; }
+    uint32_t in = xt_lane_inst(l, f), pm = 4096u;
+    if (l == L_KICK) pm = XT_KF_KPM[f];
     if (l == L_COWB) pm = XT_SEMI_Q12[xt_bell(st)];
     xt_hit(in, XT_LANE_VEL[l], pm);
 }
@@ -1696,13 +1722,11 @@ static void xt_step_keys(uint32_t pressed, uint32_t released, int kb_oct, uint32
 /* ---- the panel: SEL (on/off), K1..K4, the buttons */
 void xtra_toggle(int w)
 {
+    if (w == XW_DSND) w = XW_DRUM;               /* v1.3: SEL on DRUM SOUND = DRUMS on / off */
     if (w < 0 || w >= XW_N) return;
     if (w == XW_STEP) w = XW_DRUM;               /* Drum-Step: SEL on DRUM STEP = DRUMS on / off */
     if (w == XW_GROOVE || w == XW_GEN) { xtra_new_beat(); return; }   /* SEL on GROOVE / GENERATE = GENERATE */
     xt.on[w] = (uint8_t)!xt.on[w];
-#if POLI_ARP
-    if ((w == XW_ARP || w == XW_SEQ) && xt.on[w] && poli_arp_on()) poli_arp_set_on(0);   /* Parity: one arp at a time */
-#endif
     if (w == XW_PERF && !xt.on[w]) { xt.perf_bits = 0; xt.rep_pend = 0; xt.fill_hold = 0; xt.prev_keys = 0; }
     if (w == XW_PERF && xt.on[w]) xt.prev_keys = 0;
     if (w == XW_WAND) { xt.w_lock = xt.on[w]; xt.w_lpos = 0; }   /* SEL on WANDER = LOCK */
@@ -1725,8 +1749,8 @@ void xtra_knob(int w, int i, int steps)
 #if POLI_PADREC
     if (w == XW_PADREC) { xtra_padrec_knob(i, steps); return; }
 #endif
-#if POLI_ARP
-    if (w == XW_CARP) { if (i >= 0 && i <= 3 && steps) { poli_arp_knob(i, steps); xt.gen++; } return; }
+#if POLI_DRUMSND
+    if (w == XW_DSND) { xtra_dsnd_knob(i, steps); xtra_push(); xt.gen++; return; }
 #endif
     if (w < 0 || w >= XW_N || i < 0 || i > 3 || steps == 0) return;
     if (XT_HI[w][i] <= XT_LO[w][i]) return;      /* an empty knob */
@@ -1737,9 +1761,11 @@ void xtra_knob(int w, int i, int steps)
     xt.k[w][i] = (int16_t)v;
     if (w == XW_SEQ && i == 1 && xt.rec_cur >= v) xt.rec_cur = 0;
     if (w == XW_DRUM && i == 0) {                 /* Drift-Full: heard from the next beat; a pack brings its tempo */
-        int np = xt_pack(v);
+        int np = xt_pack(v), g;
         if (np >= 0 && np != xt_pack(xt.wp_src)) xt.k[XW_SEQ][0] = XT_PACK_BPM[np];
         if (!xt.run) xt_load_wp();
+        g = xt_genre();
+        if (g != (int)xt_snd_genre && !xt_locked()) xt_snd_defaults(g);
     }
     if (w == XW_STEP) xt_step_knob(i, v);       /* Drum-Step: STEP moves the cursor, CHANCE sets the cell's */
     if (w == XW_PERF && i == 2) xt.k[XW_PERF][3] = xt.lane_st[v];   /* LANE: STATE shows that lane's */
@@ -1756,6 +1782,15 @@ void xtra_rec_toggle(void)
     xt.gen++;
 }
 void xtra_rest(void) { if (xt.rec) xt_rec_write(255u); }
+/* v1.3e (29 Nov 2026): SELECT during REC moves the record cursor one step per detent, both ways, wrapping
+ * within STEPS. Nothing is written (no note, no rest); the next key or SEQ writes at the new step. */
+void xtra_rec_move(int steps)
+{
+    int n = xt.k[XW_SEQ][1];
+    if (!xt.rec || steps == 0 || n < 1) return;
+    xt.rec_cur = (uint8_t)((((int)xt.rec_cur + steps) % n + n) % n);
+    xt.gen++;
+}
 
 void xtra_init(void)
 {
@@ -1765,6 +1800,7 @@ void xtra_init(void)
         for (i = 0; i < 4; i++) xt.k[w][i] = XT_DEF[w][i];
     for (i = 0; i < XT_SEQ_N; i++) xt.seq[i] = i < XT_SEQ_DEF_N ? XT_SEQ_DEF[i] : 255u;   /* Seq64: 17..64 rests */
     xt.arp_note = xt.seq_note = xt.prev_note = 255u;
+    xt.arm_n = 255u;                              /* v1.3d: no first key waiting */
     xt.rng = 0x1234567u;
     xt.drng = 0x89ABCDEu;                         /* Arp-Hold: the drums' own sequence */
     xt.hold = XT_HOLD_DEFAULT;                    /* Arp-Hold: ARP HOLD starts ON at power-on (REC on ARPEGGIO) */
@@ -1773,6 +1809,7 @@ void xtra_init(void)
     xt.user_style = 0;                            /* (USER starts as pattern 1: generic rules) */
     xt.user = XT_PAT[0];                          /* Wander-Drift: the 9th slot starts as pattern 1 */
     xt_load_wp();
+    xf_smp_init();
     xtra_push();
 #if POLI_PADREC
     xtra_padrec_init();
@@ -1784,26 +1821,3 @@ void xtra_padrec_follow_user(void);              /* poli_padrec.inc */
 #include "poli_padrec.inc"
 #endif
 
-#if POLI_ARP
-/* Parity (23 Nov 2026): the CLASSIC ARP page (window 13). K1 MODE, K2 RATE, K3 OCTAVES, K4 GATE (5 % a click);
- * SEL or ARP there = on / off; REC there = LATCH. The classic arp and the EXTRAS ARP / SEQ exclude each other. */
-static const int16_t XT_CARP_LO[4] = { 0, 0, 1, ARP_GATE_MIN };
-static const int16_t XT_CARP_HI[4] = { ARP_NMODE - 1, ARP_NRATE - 1, 4, ARP_GATE_MAX };
-static int xt_carp_lo(int i) { return (i < 0 || i > 3) ? 0 : XT_CARP_LO[i]; }
-static int xt_carp_hi(int i) { return (i < 0 || i > 3) ? 0 : XT_CARP_HI[i]; }
-static int xt_carp_get(int i)
-{
-    poli_arp_view_t a;
-    poli_arp_view(&a);
-    return i == 0 ? a.mode : i == 1 ? a.rate : i == 2 ? a.oct : i == 3 ? a.gate : 0;
-}
-void xtra_carp_toggle(void)
-{
-    if (!poli_arp_on()) {                        /* on: the EXTRAS ARP and SEQ go off first (one note path) */
-        if (xt.on[XW_ARP]) xtra_toggle(XW_ARP);
-        if (xt.on[XW_SEQ]) xtra_toggle(XW_SEQ);
-    }
-    poli_arp_set_on(!poli_arp_on());
-    xt.gen++;
-}
-#endif

@@ -1,8 +1,9 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
 /* Standalone Polivoks for the FM-1 measurement platform.
  * One instrument. Altair, Aelita, and RMIF are not included.
- * Seq and the separate drum track are not in this image. The SMK-37 build has the arpeggiator
- * (merge 17 Nov 2026: the FM-1 Drift-Full EXTRAS on core 0 + core 2 replace poli_arp.c).
+ * Seq and the separate drum track are not in this image. The arpeggiator is the EXTRAS ARPEGGIO page
+ * (merge 17 Nov 2026: the FM-1 Drift-Full EXTRAS on core 0 + core 2 replaced poli_arp.c; v1.3c: the Elite's classic arp
+ * is removed for good).
  * Two generators plus the modulator. No third VCO. No external input level.
  *
  * Section buttons: EDIT generators, LFO modulator, FX filter, ENV amp,
@@ -51,7 +52,6 @@ static volatile uint32_t hook_tag;
 #include "polivoks_limited.c"
 #include "poli_nav.c"
 #include "poli_smk.h"
-#include "poli_arp.h"          /* SMK-37 Elite board hook (no-op on the FM-1) */
 #ifndef DINGHY_HOST
 #include "fm1_cpu1.h"                           /* the second core (FORM 1.3's HAL, after X0X and Melodee) */
 #endif
@@ -184,11 +184,7 @@ static void light_section(const poli_nav_view_t *v)
     fm1_led_key(BTN_FX, !v->roll && v->section == NAV_SEC_FX);
     fm1_led_key(BTN_ENV, !v->roll && v->section == NAV_SEC_AMP);
     fm1_led_key(BTN_GLO, !v->roll && v->section == NAV_SEC_GLOBAL);
-#if POLI_ARP
-    fm1_led_key(BTN_ARP, poli_arp_on() || xtra_on(0));
-#else
     fm1_led_key(BTN_ARP, xtra_on(0));           /* Core2-FxSeq: on/off and transport lamps */
-#endif
     fm1_led_key(BTN_SEQ, xtra_on(1));
     fm1_led_key(BTN_PLAY, xtra_running());
 #if BOARD_SMK37
@@ -229,8 +225,6 @@ static void service_controls(void)
             poli_nav_octave(1);
     }
     pm = poli_preset_mode();
-    /* merge (17 Nov 2026): the Elite's classic ARP page (short press on/off, hold for the page, SEL latch) is
-       replaced by the FM-1's EXTRAS arpeggiator and its ARP / SEQ / PLAY / REC rules (below), on both boards. */
     if (pm != PV_MODE_NONE) {
         /* A preset view is up: SEL loads (bar) or compares (save screen);
            HOME, a section button or a SELECT turn closes it, nothing else. */
@@ -259,46 +253,15 @@ static void service_controls(void)
         if (b & (1u << BTN_SAVE)) poli_preset_save_btn(fm1_ms);
 #endif
         e = fm1_enc_take(ENC_SELECT);
-        if (e) poli_nav_select_turn(e);
+        if (e) poli_nav_select_enc(e);   /* v1.3e: REC on = move the SEQ record cursor */
     }
     /* Core2-FxSeq: ARP / SEQ open their ADDED window; pressed again there, switch it on or off (SEQ during REC
        writes a rest). PLAY starts / stops the transport. REC arms step recording and shows SEQ. */
     if (b & ((1u << BTN_ARP) | (1u << BTN_SEQ) | (1u << BTN_REC)) && pm != PV_MODE_NONE) poli_preset_cancel();
-#if POLI_ARP
-    /* A single ARP press used to run two handlers: on the press edge the EXTRAS
-     * ARPEGGIO page was opened or toggled (poli_nav_select_press), and on the
-     * release edge poli_arp_button() toggled the classic arp. One press could
-     * therefore switch the sounding (EXTRAS) arp off and the classic arp on, or
-     * with a slow frame / a hold leave both off. Toggle one arp, on the press
-     * edge only. Release is not passed to poli_arp_button, so it cannot toggle
-     * again; a hold still opens the classic page. */
-    {
-        int extras_ctx = xtra_on(0) || poli_nav_xtra() == 0;
-        if (b & (1u << BTN_ARP)) {
-            if (extras_ctx) {
-                if (poli_nav_xtra() != 0) poli_nav_xtra_open(0);
-                if (poli_nav_xtra() == 0) poli_nav_select_press();
-                else xtra_toggle(0);
-                if (xtra_on(0) && poli_arp_on()) poli_arp_set_on(0);
-            } else {
-                poli_arp_set_on(!poli_arp_on());
-                if (poli_arp_on() && xtra_on(0)) xtra_toggle(0);
-            }
-        }
-        poli_arp_button((!extras_ctx && (b & (1u << BTN_ARP)) != 0) ? 1 : 0, 0,
-                        (fm1_in.buttons & (1u << BTN_ARP)) != 0, fm1_ms);
-        if (poli_arp_page_open() && (pm != PV_MODE_NONE ||
-            (b & ((1u << BTN_HOME) | (1u << BTN_EDIT) | (1u << BTN_LFO) | (1u << BTN_FX) |
-                  (1u << BTN_ENV) | (1u << BTN_GLO) | (1u << BTN_SAVE)))))
-            poli_arp_page_close();
-        if ((b & (1u << BTN_SEL)) && poli_arp_page_open()) poli_arp_latch_toggle();
-    }
-#else
     if (b & (1u << BTN_ARP)) {
         if (poli_nav_xtra() == 0) poli_nav_select_press();
         else poli_nav_xtra_open(0);
     }
-#endif
     if (b & (1u << BTN_SEQ)) {
 #if BOARD_SMK37
         if (poli_nav_xtra() == XW_PADREC) {
@@ -350,9 +313,6 @@ static void service_controls(void)
         e = fm1_enc_take(knobs[k]);
         if (!e) continue;
         if (poli_preset_mode() == PV_MODE_SAVE) poli_preset_knob(k, e);   /* name, letter, group, action */
-#if POLI_ARP
-        else if (poli_arp_page_open()) poli_arp_knob(k, e);
-#endif
         else poli_nav_knob(k, e);
     }
 }
@@ -373,7 +333,6 @@ static void app_main(void)
 #endif
     poli_nav_init();
     poli_smk_init();
-    poli_arp_init();
     poli_preset_init(fm1_ms);   /* boots into the last used slot (factory first boot: 01 Init) */
 #if BOARD_SMK37
     pv_padrec_boot();           /* Elite pad-record library, unused blob 0; missing data stays empty */
@@ -397,18 +356,11 @@ static void app_main(void)
         /* Core2-FxSeq (merge: Elite too): the arpeggiator / step record / PERFORM take the keys; with all of them
            off this is the keybed unchanged (Elite: all 37 keys with their velocity) */
 #if BOARD_SMK37
-        if (poli_arp_on())
-            polivoks_panel(poli_arp_keys(fm1_in.keys, fm1_in.key_vel, fm1_ms), 0, 0, 0, 0, 0, 0, 0, 0, 0);
-        else
-            polivoks_panel(xtra_keys_smk(fm1_in.keys, fm1_in.key_vel, polivoks_kb_oct(), fm1_ms), 0, 0, 0, 0, 0, 0, 0, 0, 0);
+        polivoks_panel(xtra_keys_smk(fm1_in.keys, fm1_in.key_vel, polivoks_kb_oct(), fm1_ms), 0, 0, 0, 0, 0, 0, 0, 0, 0);
 #else
         polivoks_panel(xtra_keys(fm1_in.notes, polivoks_kb_oct(), fm1_ms), 0, 0, 0, 0, 0, 0, 0, 0, 0);
 #endif
         xtra_tick(fm1_ms);
-#if POLI_ARP
-        if (poli_arp_on()) (void)poli_arp_keys(fm1_in.keys, fm1_in.key_vel, fm1_ms);
-        else poli_arp_poll(fm1_ms);
-#endif
         xf_service();
         poli_nav_view(&view);
         light_section(&view);

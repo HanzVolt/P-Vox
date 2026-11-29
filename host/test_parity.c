@@ -3,10 +3,8 @@
  *   A. PAD REC through the FM-1 keybed: the 16 white keys are the pads in DRUM STEP lane order, black keys and the
  *      synth voice stay silent, live hits, SEL undo, clear, a key held 500 ms wipes its lane, the K4 STEP cursor,
  *      the 8-slot 408-byte flash image and its checks, the page's place in the SEL walk.
- *   B. The classic arpeggiator: its page after ARPEGGIO, on / off, one arp at a time (EXTRAS ARP and SEQ), the
- *      step pattern in every mode, the notes through polivoks_midi (the engine's own note and gate), gate length,
- *      LATCH, arp off = keys unchanged, MIDI clock follow, the knobs' ranges, the clear on CC 120 / CC 123 /
- *      program change / preset load.
+ *   B. (v1.3c) The classic arpeggiator is gone: ARPEGGIO is followed straight by WANDER, the walk covers 14 windows,
+ *      no CLASSIC label in EN or RU, MIDI clock / transport / panic still handled.
  *   C. The screen: FILTER EG plot and AMP EG plot with its moving dot, the 24-bar analyser band, the value-only
  *      repaint (header not sent, same pixels as a full draw). */
 #include <stdio.h>
@@ -89,45 +87,6 @@ static int lane_bits(int lane) { return xtra_padrec_work_lane(lane); }
 static uint32_t press(int k) { uint32_t r; keys_now |= 1u << k; r = xtra_keys(keys_now, 0, now_ms); return r; }
 static uint32_t release(int k) { uint32_t r; keys_now &= ~(1u << k); r = xtra_keys(keys_now, 0, now_ms); return r; }
 
-/* ---- B helpers: the engine's own note and gate, sampled each ms */
-static int ev_note[512], ev_n;
-static uint32_t ev_on[512], ev_off[512];
-static uint8_t last_gate;
-static int last_note = -1;
-static void arp_watch(void)
-{
-    if (poli_gate && (!last_gate || poli_note != last_note)) {
-        if (ev_n > 0 && !ev_off[ev_n - 1]) ev_off[ev_n - 1] = now_ms;
-        if (ev_n < 512) { ev_note[ev_n] = poli_note; ev_on[ev_n] = now_ms; ev_off[ev_n] = 0; ev_n++; }
-    }
-    if (!poli_gate && last_gate && ev_n > 0 && !ev_off[ev_n - 1]) ev_off[ev_n - 1] = now_ms;
-    last_gate = poli_gate;
-    last_note = poli_note;
-}
-static uint64_t arp_keys;
-static void arp_run(uint32_t ms)
-{
-    while (ms--) {
-        now_ms++;
-        poli_nav_tick_ms(now_ms);                  /* (volt.c gives the nav its time every pass) */
-        polivoks_panel((uint32_t)poli_arp_keys(arp_keys, 0, now_ms), 0, 0, 0, 0, 0, 0, 0, 0, 0);
-        arp_watch();
-    }
-}
-static void arp_fresh(void)
-{
-    fresh();
-    ev_n = 0; last_gate = 0; last_note = -1; arp_keys = 0;
-    polivoks_panel(0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
-}
-static int same_seq(const int *want, int n, int from)
-{
-    int i;
-    if (ev_n < from + n) return 0;
-    for (i = 0; i < n; i++) if (ev_note[from + i] != want[i]) return 0;
-    return 1;
-}
-
 /* ---- C helpers */
 static int region_diff(const uint16_t *a, const uint16_t *b, int y0, int y1)
 {
@@ -154,7 +113,7 @@ int main(void)
     poli_nav_xtra_open(XW_STEP);
     poli_nav_select_turn(1);
     expect("A_walk", poli_nav_xtra() == XW_PADREC && XW_PADREC == 12 && NAV_XWIN == 14,
-           "PAD REC is one SEL click after DRUM STEP (window 13 of 14)");
+           "PAD REC is one SEL click after DRUM STEP (window 12 in the walk of 14)");
     ok = 1;
     for (i = 0; i < 16; i++) {
         int lane = xtra_step_lane(i), pad = xtra_padrec_pad_of_lane(lane);
@@ -248,117 +207,45 @@ int main(void)
     expect("A_keys_back", press(white_key(0)) != 0, "on any other page the keys reach the voice again");
     release(white_key(0));
 
-    /* ================= B. the classic arpeggiator ================= */
-    arp_fresh();
+    /* ================= B. the classic arpeggiator is gone (v1.3c, 27 Nov 2026) ================= */
+    fresh();
     poli_nav_xtra_open(0);
     poli_nav_select_turn(1);
-    expect("B_walk", poli_nav_xtra() == XW_CARP && XW_CARP == 13, "CLASSIC ARP is one SEL click after ARPEGGIO");
-    expect("B_default_off", !poli_arp_on() && !xtra_on(XW_CARP), "off at power-on");
-    poli_nav_select_press();
-    expect("B_sel_on", poli_arp_on() && xtra_on(XW_CARP), "SEL (or ARP) on its page switches it on");
-    poli_nav_select_press();
-    expect("B_sel_off", !poli_arp_on(), "and off");
-    /* one arp at a time */
-    xtra_toggle(0);
-    ok = xtra_on(0);
-    xtra_carp_toggle();
-    ok = ok && poli_arp_on() && !xtra_on(0);
-    expect("B_excl_extras_arp", ok, "classic on: the EXTRAS ARP goes off");
-    xtra_toggle(0);
-    expect("B_excl_back", xtra_on(0) && !poli_arp_on(), "EXTRAS ARP on: the classic arp goes off");
-    xtra_toggle(0);
-    xtra_toggle(1);
-    ok = xt.on[1];
-    xtra_carp_toggle();
-    ok = ok && poli_arp_on() && !xt.on[1];
-    expect("B_excl_seq", ok, "classic on: the EXTRAS SEQ goes off");
-    /* knobs */
-    xtra_knob(XW_CARP, 0, -9); xtra_knob(XW_CARP, 1, 99); xtra_knob(XW_CARP, 2, 99); xtra_knob(XW_CARP, 3, -99);
-    ok = xtra_get(XW_CARP, 0) == ARP_UP && xtra_get(XW_CARP, 1) == ARP_NRATE - 1 && xtra_get(XW_CARP, 2) == 4 &&
-         xtra_get(XW_CARP, 3) == ARP_GATE_MIN;
-    xtra_knob(XW_CARP, 0, 99); xtra_knob(XW_CARP, 3, 99);
-    ok = ok && xtra_get(XW_CARP, 0) == ARP_NMODE - 1 && xtra_get(XW_CARP, 3) == ARP_GATE_MAX;
-    expect("B_knob_ranges", ok, "MODE 5 modes, RATE 7, OCT 1-4, GATE 5..100 % (100 = tie), clamped");
-    /* patterns: keys 0 and 4 = notes 65 and 69 (FM-1 base 65) */
+    expect("B_walk", poli_nav_xtra() == 5, "one SEL click after ARPEGGIO is WANDER, no page in between");
+    poli_nav_select_turn(-1);
+    expect("B_walk_back", poli_nav_xtra() == 0, "and one click back is ARPEGGIO");
     {
-        uint8_t pat[64];
-        int n;
-        static const int up2[4] = { 65, 69, 77, 81 }, dn2[4] = { 81, 77, 69, 65 }, ud2[6] = { 65, 69, 77, 81, 77, 69 };
-        arp_fresh();
-        poli_arp_set_on(1);
-        poli_arp_set(ARP_UP, 4, 2, 50, 0);
-        arp_keys = (1u << 0) | (1u << 4);
-        arp_run(1);
-        n = poli_arp_pattern(pat, 64);
-        ok = n == 4; for (i = 0; i < 4 && ok; i++) ok = pat[i] == up2[i];
-        poli_arp_set(ARP_DOWN, 4, 2, 50, 0); n = poli_arp_pattern(pat, 64);
-        for (i = 0; i < 4 && ok; i++) ok = n == 4 && pat[i] == dn2[i];
-        poli_arp_set(ARP_UPDOWN, 4, 2, 50, 0); n = poli_arp_pattern(pat, 64);
-        for (i = 0; i < 6 && ok; i++) ok = n == 6 && pat[i] == ud2[i];
-        expect("B_patterns", ok, "UP 65 69 77 81, DOWN reversed, UP-DN 65 69 77 81 77 69 (2 octaves)");
-        /* through the engine: polivoks_midi sets the note and the gate */
-        arp_fresh();
-        poli_arp_set_on(1);
-        poli_arp_set(ARP_UP, 4, 2, 50, 0);
-        arp_keys = (1u << 0) | (1u << 4);
-        arp_run(1100);
-        ok = same_seq(up2, 4, 0) && same_seq(up2, 4, 4);
-        snprintf(d, sizeof d, "%d notes; first %d %d %d %d %d; step %u ms, gate %u ms", ev_n, ev_note[0], ev_note[1],
-                 ev_note[2], ev_note[3], ev_note[4], ev_n > 1 ? ev_on[1] - ev_on[0] : 0u, ev_off[0] - ev_on[0]);
-        expect("B_engine_notes", ok, d);
-        ok = ev_n > 2 && ev_on[2] - ev_on[1] >= 124 && ev_on[2] - ev_on[1] <= 126 && ev_off[1] - ev_on[1] >= 55 &&
-             ev_off[1] - ev_on[1] <= 70;
-        expect("B_rate_gate", ok, "1/16 at 120 BPM = 125 ms a step, GATE 50 % ~62 ms");
-        expect("B_midi_path", poli_midi_on || !poli_gate, "the arp's notes are MIDI notes (poli_midi_on), no new gate source");
-        /* latch */
-        poli_arp_latch_toggle();
-        arp_keys = 0;
-        k = ev_n;
-        arp_run(600);
-        expect("B_latch_plays", poli_arp_latched() && ev_n >= k + 4, "LATCH: keys up, the arp keeps playing");
-        poli_arp_latch_toggle();
-        arp_run(300);
-        k = ev_n;
-        arp_run(400);
-        expect("B_latch_off_stops", !poli_arp_latched() && ev_n == k && !poli_gate, "LATCH off with no keys: it stops, gate down");
-        /* off = keys unchanged */
-        poli_arp_set_on(0);
-        expect("B_off_passthrough", poli_arp_keys(0x11u, 0, now_ms) == 0x11u, "arp off: the keys go straight through");
-        /* clears */
-        {
-            static const uint8_t clr[4][3] = { { 0xB0, 120, 0 }, { 0xB0, 123, 0 }, { 0xC0, 5, 0 }, { 0, 0, 0 } };
-            int c, allok = 1;
-            for (c = 0; c < 4; c++) {
-                arp_fresh();
-                poli_arp_set_on(1);
-                poli_arp_set(ARP_UP, 4, 1, 50, 1);
-                arp_keys = 1u;
-                arp_run(300);
-                arp_keys = 0;
-                if (c < 3) poli_nav_midi(clr[c][0], clr[c][1], clr[c][2]);
-                else { poli_preset_turn(1, now_ms); poli_preset_sel(); }
-                arp_run(400);
-                {
-                    poli_arp_view_t av;
-                    poli_arp_view(&av);
-                    if (av.nheld != 0 || av.latch || poli_gate) allok = 0;
-                }
-            }
-            expect("B_clears", allok, "CC 120, CC 123, program change and a preset load empty the set and LATCH");
+        int seen[32], n = 0, dup = 0, w;
+        poli_nav_xtra_open(0);
+        for (i = 0; i < NAV_XWIN; i++) {
+            w = poli_nav_xtra();
+            for (k = 0; k < n; k++) if (seen[k] == w) dup = 1;
+            if (n < 32) seen[n++] = w;
+            poli_nav_select_turn(1);
         }
-        /* MIDI clock: 6 clocks a 1/16 step */
-        arp_fresh();
-        poli_arp_set_on(1);
-        poli_arp_set(ARP_UP, 4, 1, 50, 0);
-        arp_keys = (1u << 0) | (1u << 2);
+        expect("B_walk_full", NAV_XWIN == 12 + POLI_PADREC + POLI_DRUMSND && NAV_XWIN == 14 && n == NAV_XWIN && !dup &&
+               poli_nav_xtra() == 0, "the walk visits all 14 windows once and wraps to ARPEGGIO");
+    }
+    {
+        int lang, w, bad = 0;
+        for (lang = 0; lang < 2; lang++) {
+            if (poli_nav_lang() != lang) poli_nav_lang_step(1);
+            for (w = 0; w < NAV_XWIN; w++) {
+                const char *s = xtra_title(w);
+                if (!s || !s[0] || strstr(s, "CLASS") || strstr(s, "\xD0\x9A\xD0\x9B\xD0\x90\xD0\xA1\xD0\xA1")) bad++;
+            }
+        }
+        if (poli_nav_lang() != 0) poli_nav_lang_step(1);
+        expect("B_no_classic_label", bad == 0, "no window title says CLASSIC / КЛАСС. in EN or RU");
+    }
+    {
+        /* the arp-less MIDI path still works: clock and transport reach the nav, panic / program change do not trip it */
         poli_nav_midi(0xFA, 0, 0);
-        for (i = 0; i < 48; i++) { poli_nav_midi(0xF8, 0, 0); arp_run(10); }   /* 250 BPM-ish clock: 10 ms a pulse */
-        snprintf(d, sizeof d, "%d steps for 48 clocks (want 8)", ev_n);
-        expect("B_midi_clock", ev_n >= 7 && ev_n <= 9, d);
+        for (i = 0; i < 12; i++) poli_nav_midi(0xF8, 0, 0);
         poli_nav_midi(0xFC, 0, 0);
-        k = ev_n;
-        arp_run(300);
-        expect("B_midi_stop", ev_n == k, "Stop: no more steps");
+        poli_nav_midi(0xB0, 123, 0);
+        poli_nav_midi(0xC0, 5, 0);
+        expect("B_midi_realtime_ok", poli_nav_xtra() == 0, "MIDI clock, start, stop, CC 123 and program change are still handled");
     }
 
     /* ================= C. the screen ================= */

@@ -58,9 +58,11 @@ int main(void)
     poli_nav_select_turn(1);
     expect("k2_to_padrec", poli_nav_xtra() == XW_PADREC, "one more click is PAD REC");
     poli_nav_select_turn(1);
+    expect("k2_to_drumsound", poli_nav_xtra() == XW_DSND, "then DRUM SOUND (v1.3)");
+    poli_nav_select_turn(1);
     expect("k2_to_generate", poli_nav_xtra() == 8, "then GENERATE, as on the FM-1 after DRUMS");
-    poli_nav_select_turn(-1);
-    expect("back_padrec", poli_nav_xtra() == XW_PADREC, "back one click");
+    poli_nav_select_turn(-2);
+    expect("back_padrec", poli_nav_xtra() == XW_PADREC, "back two clicks (DRUM SOUND, PAD REC)");
 
     expect("defaults", xtra_padrec_slot() == 0 && xtra_padrec_mode() == 0 && xtra_padrec_quant() == 1
            && !xtra_padrec_armed() && !xtra_padrec_slot_used(0),

@@ -756,6 +756,13 @@ static void sysex_byte(uint8_t b)
 static void midi_in_event(uint32_t pkt)
 {
     uint32_t cin = pkt & 15u, st = (pkt >> 8) & 0xFFu;
+#ifndef FELUCCA_LOADER
+    /* v1.3d: some hosts send clock / start / continue / stop as a single byte under CIN 5 instead of CIN 0xF. A SysEx
+     * end under CIN 5 carries F7 only, so F8 / FA / FB / FC there can only be realtime: queue it as the CIN 0xF form
+     * does (the SysEx state is not touched, as for any realtime byte). Not in the update loader's copy of this file. */
+    if (cin == 5u && (st == 0xF8u || st == 0xFAu || st == 0xFBu || st == 0xFCu))
+        cin = 0xFu;
+#endif
     if (cin >= 4u && cin <= 7u) {                      /* SysEx */
         uint32_t k, nb = cin == 4u || cin == 7u ? 3u : cin == 6u ? 2u : 1u;
         for (k = 0; k < nb; k++)

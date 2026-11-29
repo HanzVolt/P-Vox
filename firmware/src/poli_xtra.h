@@ -85,6 +85,9 @@ extern xf_par_t xf_par;                         /* poli_xtra.c */
 extern xf_stat_t xf_st;
 
 #include "poli_feat.h"
+#include "poli_drum_smp.h"
+void xtra_set_c2(int s, uint32_t late);
+int xtra_fx_wanted(void);
 #if POLI_PADREC
 /* Parity (23 Nov 2026): the Elite's pad-record on the FM-1 (poli_padrec.inc). The 16 white keys are the pads, in
  * DRUM STEP's order; 8 grooves in flash blob 0. Window 12, as on the Elite. */
@@ -121,7 +124,8 @@ void xtra_padrec_poll(uint32_t now);
 int xtra_padrec_export(void *p, uint32_t n);
 int xtra_padrec_import(const void *p, uint32_t n);
 #endif
-#if POLI_ARP
-enum { XW_CARP = 12 + POLI_PADREC };                  /* Parity: the CLASSIC ARP page, 13 (12 in a build without PAD REC) */
+#ifndef POLI_DRUMSND
+#define POLI_DRUMSND 1
 #endif
+enum { XW_DSND = 12 + POLI_PADREC };                  /* v1.3: DRUM SOUND, after PAD REC (v1.3c: 13, the classic arp page 13 is gone) */
 #endif

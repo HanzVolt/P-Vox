@@ -15,6 +15,7 @@
  * Preset names use a third Terminus face (poli_name_font.inc, ter-u16b, 145
  * glyphs: A-Z a-z А-Я Ё а-я ё 0-9 and ' + - . / * ! ? # & ( ) : , _ =). */
 #include "poli_nav.h"
+#include "poli_xtra.h"
 #include "poli_preset.h"
 #include "polivoks.h"
 #include "poli_gui_font.inc"
@@ -732,10 +733,6 @@ static void message(const poli_nav_view_t *v)
     case MSG_PAD_CLEARED: s = tr("CLEARED", "ОЧИЩЕНО"); break;
     case MSG_PAD_FAILED: s = tr("NOT SAVED", "НЕ СОХРАНЕН"); break;   /* Parity: the flash write failed */
 #endif
-#if POLI_ARP
-    case MSG_CARP_LATCH: s = tr("LATCH ON", "ФИКС. ВКЛ"); break;    /* Parity: REC on CLASSIC ARP */
-    case MSG_CARP_FREE: s = tr("LATCH OFF", "ФИКС. ВЫКЛ"); break;
-#endif
     default: break;
     }
     if (s) {   /* small box over the bottom of the panel */
@@ -1153,8 +1150,8 @@ static const char *xtra_title(int w)
 #if POLI_PADREC
     case XW_PADREC: return tr("PAD REC", "ЗАП. ПЭДОВ");   /* (Drum-Step: PAD REC 11 -> 12) */
 #endif
-#if POLI_ARP
-    case XW_CARP: return tr("CLASSIC ARP", "КЛАСС. АРП");   /* Parity: the classic arp's page (the Elite has none) */
+#if POLI_DRUMSND
+    case XW_DSND: return tr("DRUM SOUND", "ЗВУК УДАРНЫХ");
 #endif
     default: return tr("REVERB", "РЕВЕРБ");
     }
@@ -1173,7 +1170,7 @@ static const char *xtra_label(int w, int i)
                                           {"СМЕНА", "КАЖДЫЕ", "МУТАЦИЯ", "НАБОР"}, {"СВИНГ", "ХЭТЫ", "СБИВКА", "КОМПЛ."},
                                           {"СТИЛЬ", "ПЛОТН.", "СЮРПРИЗ", "ЗАМОК"}, {"ПЕРЕГРУЗ", "ПРИЖИМ", "ЭХО", "РЕВЕРБ"},
                                           {"ГЕЙТ", "ПОВТОР", "ДОРОЖКА", "СОСТ."}, {"ШАГ", "ШАНС", "", ""} };
-#if POLI_PADREC || POLI_ARP
+#if POLI_PADREC
     if (w < 0 || i < 0 || i > 3) return "";
 #if POLI_PADREC
     if (w == XW_PADREC) {   /* (FM-1: K4 STEP, the cursor; the Elite moves it with LEFT / RIGHT) */
@@ -1182,8 +1179,12 @@ static const char *xtra_label(int w, int i)
         return poli_nav_lang() ? P_RU[i] : P_EN[i];
     }
 #endif
-#if POLI_ARP
-    if (w == XW_CARP) return poli_nav_lang() ? RU[0][i] : EN[0][i];   /* MODE, RATE, OCTAVES, GATE: the ARP's names */
+#if POLI_DRUMSND
+    if (w == XW_DSND) {
+        static const char *const D_EN[4] = { "LANE", "SOUND", "", "" };
+        static const char *const D_RU[4] = { "ДОРОЖКА", "ЗВУК", "", "" };
+        return poli_nav_lang() ? D_RU[i] : D_EN[i];
+    }
 #endif
     if (w > 11) return "";
 #else
@@ -1206,15 +1207,11 @@ static const char *xtra_value(int w, int i, char *b)
         return "";
     }
 #endif
-#if POLI_ARP
-    if (w == XW_CARP) {   /* UP, DOWN, UP-DOWN, RANDOM, AS PLAYED; the ARP's rate names; 1-4; 5-100 % */
-        static const char *const C_EN[5] = { "UP", "DOWN", "UP-DN", "RAND", "PLAYED" };
-        static const char *const C_RU[5] = { "ВВЕРХ", "ВНИЗ", "ВВ-ВН", "СЛУЧ.", "ПОРЯД." };
-        if (i == 0) return poli_nav_lang() ? C_RU[p] : C_EN[p];
-        if (i == 1) return XT_RATE_NAME[p];
-        if (i == 2) { put_i(b, p); return b; }
-        if (p >= ARP_GATE_MAX) return tr("TIE", "ЛИГА");
-        put_i(b, p); cat(b, b, "%"); return b;
+#if POLI_DRUMSND
+    if (w == XW_DSND) {
+        if (i == 0) return XF_LANE_NAME[p];
+        if (i == 1) return p == 0 ? tr("AUTO", "АВТО") : xtra_snd_name(p - 1);
+        return "";
     }
 #endif
     if (w == 0 && i == 0) {
@@ -1322,17 +1319,6 @@ static void xtra_status(const poli_nav_view_t *v, char *d)
 {
     char n[12];
     d[0] = 0;
-#if POLI_ARP
-    if (v->xtra == XW_CARP) {   /* Parity: the classic arp's own clock: MIDI clock while it runs, else its tempo */
-        poli_arp_view_t a;
-        poli_arp_view(&a);
-        put_i(n, a.bpm);
-        cat(d, a.ext ? "MIDI " : tr("INT ", "ВНУТР. "), n);
-        cat(d, d, tr(" BPM ", " УД "));
-        cat(d, d, a.running ? (a.on ? tr("ON", "ВКЛ") : tr("OFF", "ВЫКЛ")) : tr("STOP", "СТОП"));
-        return;
-    }
-#endif
     if (v->xtra <= 2 || v->xtra >= 5) {
         put_i(n, xtra_bpm());
         cat(d, xtra_ext() ? "MIDI " : tr("INT ", "ВНУТР. "), n);
@@ -1588,11 +1574,7 @@ static void draw_xtra_step(int y)
         }
     box(x0 + cur * cw - 2, gy + sel * rh - 1, cw + 2, rh + 1, COL_OR);   /* the cell K2 sets */
 }
-#if POLI_ARP
-#define XT_STATUS_LIVE(w) ((w) >= 8 && (w) != XW_CARP)   /* Parity: the classic arp's clock line stays grey */
-#else
 #define XT_STATUS_LIVE(w) ((w) >= 8)
-#endif
 static void draw_xtra(const poli_nav_view_t *v)
 {
     const char *sa = tr("OFF", "ВЫКЛ"), *sb = tr("ON", "ВКЛ");
@@ -1729,22 +1711,6 @@ static void draw_xtra(const poli_nav_view_t *v)
         y += hh + 4;
     }
     if (w == 2 || w == 6) y = dose_bar(y);
-#if POLI_ARP
-    if (w == XW_CARP) {   /* Parity: the classic arp's LATCH (REC) and the keys in its set, as the ARP's HOLD line */
-        poli_arp_view_t a;
-        char d[64], n[12];
-        poli_arp_view(&a);
-        cat(d, a.latch ? tr("REC LATCH ON", "REC ФИКС. ВКЛ") : tr("REC LATCH OFF", "REC ФИКС. ВЫКЛ"), "");
-        put_i(n, a.nheld);
-        cat(d, d, tr("  KEYS ", "  КЛАВ. ")); cat(d, d, n);
-        g_text(12, y, d, E_LAB, a.latch ? COL_OR : COL_GRAY);
-        y += th(E_LAB) + 2;
-        if (xtra_on(0) || xtra_on(1)) {   /* (cannot happen: they exclude each other; shown if it ever does) */
-            g_text(12, y, tr("ARP / SEQ OFF FIRST", "СНАЧАЛА АРП / СЕКВ ВЫКЛ"), E_LAB, COL_OR);
-            y += th(E_LAB) + 2;
-        }
-    } else
-#endif
     if (w >= 8) y = draw_xtra_df(w, y);
     else if (w >= 5 || w == 2 || w == 0) y = draw_xtra_wd(w, y);
     xtra_status(v, st);

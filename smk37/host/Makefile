@@ -9,7 +9,7 @@ SMKHDR := $(ROOT)/firmware/board_smk37
 
 .PHONY: test test-san clean
 
-test: $(OUT)/test_fcore $(OUT)/test_voice $(OUT)/test_nav $(OUT)/test_safety $(OUT)/test_env $(OUT)/test_tune $(OUT)/test_preset $(OUT)/test_fader_cut $(OUT)/test_fader_resp $(OUT)/test_pad_spectrum $(OUT)/test_fader_steady $(OUT)/test_legato $(OUT)/test_amp_env $(OUT)/test_adsr_plot $(OUT)/test_border $(OUT)/test_spectrum $(OUT)/test_bend $(OUT)/test_arp $(OUT)/test_merge $(OUT)/test_padrec $(OUT)/test_drumstep $(OUT)/test_seq64 $(OUT)/test_playgen
+test: $(OUT)/test_fcore $(OUT)/test_voice $(OUT)/test_nav $(OUT)/test_safety $(OUT)/test_env $(OUT)/test_tune $(OUT)/test_preset $(OUT)/test_fader_cut $(OUT)/test_fader_resp $(OUT)/test_pad_spectrum $(OUT)/test_fader_steady $(OUT)/test_legato $(OUT)/test_amp_env $(OUT)/test_adsr_plot $(OUT)/test_border $(OUT)/test_spectrum $(OUT)/test_bend $(OUT)/test_merge $(OUT)/test_padrec $(OUT)/test_drumstep $(OUT)/test_seq64 $(OUT)/test_playgen $(OUT)/test_drumsmp $(OUT)/test_arpsync $(OUT)/test_usbcin5 $(OUT)/test_usbcin5_ldr $(OUT)/test_seqcursor
 	mkdir -p $(OUT)/wav $(OUT)/logs
 	$(OUT)/test_fcore $(OUT)/wav | tee $(OUT)/logs/test_fcore.log
 	$(OUT)/test_voice $(OUT)/wav | tee $(OUT)/logs/test_voice.log
@@ -28,14 +28,18 @@ test: $(OUT)/test_fcore $(OUT)/test_voice $(OUT)/test_nav $(OUT)/test_safety $(O
 	$(OUT)/test_border | tee $(OUT)/logs/test_border.log
 	$(OUT)/test_spectrum | tee $(OUT)/logs/test_spectrum.log
 	$(OUT)/test_bend | tee $(OUT)/logs/test_bend.log
-	$(OUT)/test_arp | tee $(OUT)/logs/test_arp.log
 	$(OUT)/test_merge $(OUT) | tee $(OUT)/logs/test_merge.log
 	$(OUT)/test_padrec | tee $(OUT)/logs/test_padrec.log
 	$(OUT)/test_drumstep | tee $(OUT)/logs/test_drumstep.log
 	$(OUT)/test_seq64 | tee $(OUT)/logs/test_seq64.log
 	$(OUT)/test_playgen | tee $(OUT)/logs/test_playgen.log
+	$(OUT)/test_drumsmp | tee $(OUT)/logs/test_drumsmp.log
+	$(OUT)/test_arpsync | tee $(OUT)/logs/test_arpsync.log
+	$(OUT)/test_usbcin5 | tee $(OUT)/logs/test_usbcin5.log
+	$(OUT)/test_usbcin5_ldr | tee $(OUT)/logs/test_usbcin5_ldr.log
+	$(OUT)/test_seqcursor | tee $(OUT)/logs/test_seqcursor.log
 
-test-san: $(OUT)/test_fcore_san $(OUT)/test_voice_san $(OUT)/test_nav_san $(OUT)/test_safety_san $(OUT)/test_env_san $(OUT)/test_tune_san $(OUT)/test_preset_san $(OUT)/test_fader_cut_san $(OUT)/test_fader_resp_san $(OUT)/test_pad_spectrum_san $(OUT)/test_fader_steady_san $(OUT)/test_legato_san $(OUT)/test_amp_env_san $(OUT)/test_adsr_plot_san $(OUT)/test_border_san $(OUT)/test_spectrum_san $(OUT)/test_bend_san $(OUT)/test_arp_san $(OUT)/test_merge_san $(OUT)/test_padrec_san $(OUT)/test_drumstep_san $(OUT)/test_seq64_san $(OUT)/test_playgen_san $(OUT)/test_playgen_asan
+test-san: $(OUT)/test_fcore_san $(OUT)/test_voice_san $(OUT)/test_nav_san $(OUT)/test_safety_san $(OUT)/test_env_san $(OUT)/test_tune_san $(OUT)/test_preset_san $(OUT)/test_fader_cut_san $(OUT)/test_fader_resp_san $(OUT)/test_pad_spectrum_san $(OUT)/test_fader_steady_san $(OUT)/test_legato_san $(OUT)/test_amp_env_san $(OUT)/test_adsr_plot_san $(OUT)/test_border_san $(OUT)/test_spectrum_san $(OUT)/test_bend_san $(OUT)/test_merge_san $(OUT)/test_padrec_san $(OUT)/test_drumstep_san $(OUT)/test_seq64_san $(OUT)/test_playgen_san $(OUT)/test_playgen_asan $(OUT)/test_drumsmp_san $(OUT)/test_arpsync_san $(OUT)/test_usbcin5_san $(OUT)/test_usbcin5_ldr_san $(OUT)/test_seqcursor_san
 	mkdir -p $(OUT)/wav $(OUT)/logs
 	$(OUT)/test_fcore_san $(OUT)/wav | tee $(OUT)/logs/test_fcore_san.log
 	$(OUT)/test_voice_san $(OUT)/wav | tee $(OUT)/logs/test_voice_san.log
@@ -54,13 +58,17 @@ test-san: $(OUT)/test_fcore_san $(OUT)/test_voice_san $(OUT)/test_nav_san $(OUT)
 	$(OUT)/test_border_san | tee $(OUT)/logs/test_border_san.log
 	$(OUT)/test_spectrum_san | tee $(OUT)/logs/test_spectrum_san.log
 	$(OUT)/test_bend_san | tee $(OUT)/logs/test_bend_san.log
-	$(OUT)/test_arp_san | tee $(OUT)/logs/test_arp_san.log
 	$(OUT)/test_merge_san $(OUT) | tee $(OUT)/logs/test_merge_san.log
 	$(OUT)/test_padrec_san | tee $(OUT)/logs/test_padrec_san.log
 	$(OUT)/test_drumstep_san | tee $(OUT)/logs/test_drumstep_san.log
 	$(OUT)/test_seq64_san | tee $(OUT)/logs/test_seq64_san.log
 	$(OUT)/test_playgen_san | tee $(OUT)/logs/test_playgen_san.log
 	$(OUT)/test_playgen_asan | tee $(OUT)/logs/test_playgen_asan.log
+	$(OUT)/test_drumsmp_san | tee $(OUT)/logs/test_drumsmp_san.log
+	$(OUT)/test_arpsync_san | tee $(OUT)/logs/test_arpsync_san.log
+	$(OUT)/test_usbcin5_san | tee $(OUT)/logs/test_usbcin5_san.log
+	$(OUT)/test_usbcin5_ldr_san | tee $(OUT)/logs/test_usbcin5_ldr_san.log
+	$(OUT)/test_seqcursor_san | tee $(OUT)/logs/test_seqcursor_san.log
 
 $(OUT)/test_fcore: test_fcore.c $(FW)/poli_fcore.c $(FW)/poli_fcore.h wav_write.h
 	mkdir -p $(OUT)
@@ -211,21 +219,12 @@ $(OUT)/test_bend_san: test_bend.c $(FW)/polivoks_limited.c $(FW)/smk_wheel.h $(F
 	$(CC) $(SANCFLAGS) test_bend.c -lm -o $@
 
 BOARD := $(ROOT)/firmware/board_smk37
-ARPFLAGS := -DBOARD_SMK37=1 -DPOLI_ARP=1 -I$(BOARD)
-$(OUT)/test_arp: test_arp.c $(BOARD)/poli_arp.c $(BOARD)/poli_arp.h $(FW)/poli_nav.c $(FW)/poli_preset.c $(FW)/polivoks_limited.c
-	mkdir -p $(OUT)
-	$(CC) $(HOSTCFLAGS) $(ARPFLAGS) test_arp.c -lm -o $@
-
-$(OUT)/test_arp_san: test_arp.c $(BOARD)/poli_arp.c $(BOARD)/poli_arp.h $(FW)/poli_nav.c $(FW)/poli_preset.c $(FW)/polivoks_limited.c
-	mkdir -p $(OUT)
-	$(CC) $(SANCFLAGS) $(ARPFLAGS) test_arp.c -lm -o $@
-
 
 clean:
 	rm -rf $(OUT)
 
-# PVox merge (17 Nov 2026): note 127 clip, velocity loudness after Bass Support, bend reset (poli_arp.c and
-# test_arp.c were removed with the classic Elite arp; the EXTRAS checks are in ../../smk-tests)
+# PVox merge (17 Nov 2026): note 127 clip, velocity loudness after Bass Support, bend reset (the Elite's classic arp, poli_arp.c and
+# test_arp.c, was removed in the merge and the last of it in v1.3c; the EXTRAS checks are in ../../smk-tests)
 $(OUT)/test_merge: test_merge.c $(FW)/polivoks_limited.c $(FW)/poli_nav.c
 	mkdir -p $(OUT)
 	$(CC) $(HOSTCFLAGS) test_merge.c -lm -o $@
@@ -275,3 +274,42 @@ $(OUT)/test_playgen_san: $(PLAYGEN_DEPS)
 $(OUT)/test_playgen_asan: $(PLAYGEN_DEPS)
 	mkdir -p $(OUT)
 	$(CC) $(ASANCFLAGS) $(PADRECFLAGS) -I$(ROOT)/firmware/gen test_playgen.c -lm -o $@
+
+# v1.3 drum samples (real DSP path; includes the IMA bank)
+DRUMSMP_DEPS := test_drumsmp.c $(FW)/poli_nav.c $(FW)/poli_xtra.c $(FW)/poli_c2fx.c $(FW)/poli_padrec.inc $(FW)/poli_drum_smp.h $(FW)/poli_drum_smp_data.inc $(FW)/poli_drum_smp_c0.inc wav_write.h
+$(OUT)/test_drumsmp: $(DRUMSMP_DEPS)
+	mkdir -p $(OUT)
+	$(CC) $(HOSTCFLAGS) $(PADRECFLAGS) -Wno-unused-function test_drumsmp.c -lm -o $@
+$(OUT)/test_drumsmp_san: $(DRUMSMP_DEPS)
+	mkdir -p $(OUT)
+	$(CC) $(SANCFLAGS) $(PADRECFLAGS) -Wno-unused-function test_drumsmp.c -lm -o $@
+
+# v1.3d: the arp on the shared clock grid (host/test_arpsync.c); USB-MIDI clock / transport under CIN 5 as well as CIN 0xF
+# (host/test_usbcin5.c runs the real midi_in_event cut out of usb.c; the _ldr build is the update loader's copy: unchanged)
+ARPSYNC_DEPS := test_arpsync.c $(FW)/poli_nav.c $(FW)/poli_nav.h $(FW)/poli_xtra.c $(FW)/poli_xtra.h $(FW)/poli_padrec.inc $(FW)/polivoks_limited.c
+$(OUT)/test_arpsync: $(ARPSYNC_DEPS)
+	mkdir -p $(OUT)
+	$(CC) $(HOSTCFLAGS) $(PADRECFLAGS) test_arpsync.c -lm -o $@
+$(OUT)/test_arpsync_san: $(ARPSYNC_DEPS)
+	mkdir -p $(OUT)
+	$(CC) $(SANCFLAGS) $(PADRECFLAGS) test_arpsync.c -lm -o $@
+$(OUT)/midi_in_event.inc: $(FW)/usb.c
+	mkdir -p $(OUT)
+	sed -n '/^static void midi_in_event/,/^}/p' $(FW)/usb.c > $@
+$(OUT)/test_usbcin5: test_usbcin5.c $(OUT)/midi_in_event.inc
+	$(CC) $(HOSTCFLAGS) -DMIDI_IN_EVENT_INC='"$(OUT)/midi_in_event.inc"' test_usbcin5.c -o $@
+$(OUT)/test_usbcin5_ldr: test_usbcin5.c $(OUT)/midi_in_event.inc
+	$(CC) $(HOSTCFLAGS) -DFELUCCA_LOADER -DMIDI_IN_EVENT_INC='"$(OUT)/midi_in_event.inc"' test_usbcin5.c -o $@
+$(OUT)/test_usbcin5_san: test_usbcin5.c $(OUT)/midi_in_event.inc
+	$(CC) $(SANCFLAGS) -DMIDI_IN_EVENT_INC='"$(OUT)/midi_in_event.inc"' test_usbcin5.c -o $@
+$(OUT)/test_usbcin5_ldr_san: test_usbcin5.c $(OUT)/midi_in_event.inc
+	$(CC) $(SANCFLAGS) -DFELUCCA_LOADER -DMIDI_IN_EVENT_INC='"$(OUT)/midi_in_event.inc"' test_usbcin5.c -o $@
+
+# v1.3e: SELECT moves the SEQ record cursor during REC, writing nothing (host/test_seqcursor.c)
+SEQCUR_DEPS := test_seqcursor.c $(FW)/poli_nav.c $(FW)/poli_nav.h $(FW)/poli_xtra.c $(FW)/poli_xtra.h $(FW)/poli_padrec.inc $(FW)/polivoks_limited.c
+$(OUT)/test_seqcursor: $(SEQCUR_DEPS)
+	mkdir -p $(OUT)
+	$(CC) $(HOSTCFLAGS) $(PADRECFLAGS) test_seqcursor.c -lm -o $@
+$(OUT)/test_seqcursor_san: $(SEQCUR_DEPS)
+	mkdir -p $(OUT)
+	$(CC) $(SANCFLAGS) $(PADRECFLAGS) test_seqcursor.c -lm -o $@

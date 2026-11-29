@@ -31,7 +31,7 @@
  * Platform sources are the measurement platform plus crt0.S. This file is
  * the only application translation unit the link compiles.
  */
-#include "poli_feat.h"                          /* Parity (23 Nov 2026): PAD REC, classic arp, plots, analyser */
+#include "poli_feat.h"                          /* Parity (23 Nov 2026): PAD REC, plots, analyser */
 #define APP_NAME "VOLT"
 #define STORE_MAGIC 0x544C4F56u
 static void app_idle(void);
@@ -179,11 +179,7 @@ static void light_section(const poli_nav_view_t *v)
     fm1_led_key(BTN_FX, !v->roll && v->section == NAV_SEC_FX);
     fm1_led_key(BTN_ENV, !v->roll && v->section == NAV_SEC_AMP);
     fm1_led_key(BTN_GLO, !v->roll && v->section == NAV_SEC_GLOBAL);
-#if POLI_ARP
-    fm1_led_key(BTN_ARP, xtra_on(0) || poli_arp_on());   /* Core2-FxSeq: on/off and transport lamps (Parity: either arp) */
-#else
     fm1_led_key(BTN_ARP, xtra_on(0));           /* Core2-FxSeq: on/off and transport lamps */
-#endif
     fm1_led_key(BTN_SEQ, xtra_on(1));
     fm1_led_key(BTN_PLAY, xtra_running());
 #if POLI_PADREC
@@ -252,19 +248,12 @@ static void service_controls(void)
         if (b & (1u << BTN_SAVE)) poli_preset_save_btn(fm1_ms);
 #endif
         e = fm1_enc_take(ENC_SELECT);
-        if (e) poli_nav_select_turn(e);
+        if (e) poli_nav_select_enc(e);   /* v1.3e: REC on = move the SEQ record cursor */
     }
     /* Core2-FxSeq: ARP / SEQ open their ADDED window; pressed again there, switch it on or off (SEQ during REC
        writes a rest). PLAY starts / stops the transport. REC arms step recording and shows SEQ. */
     if (b & ((1u << BTN_ARP) | (1u << BTN_SEQ) | (1u << BTN_REC)) && pm != PV_MODE_NONE) poli_preset_cancel();
-    /* Parity (23 Nov 2026): ARP acts on the arp whose page is shown. On CLASSIC ARP it switches the classic arp on or
-       off; anywhere else it is as before (opens ARPEGGIO, there switches the EXTRAS arp). The Elite's long press is
-       not used: no timing, and the EXTRAS ARP never sees a press meant for the classic one. */
     if (b & (1u << BTN_ARP)) {
-#if POLI_ARP
-        if (poli_nav_xtra() == XW_CARP) poli_nav_select_press();
-        else
-#endif
         if (poli_nav_xtra() == 0) poli_nav_select_press();
         else poli_nav_xtra_open(0);
     }
@@ -287,12 +276,6 @@ static void service_controls(void)
 #if POLI_PADREC
         if (poli_nav_xtra() == XW_PADREC) {   /* Parity (as the Elite): REC on PAD REC arms a take (count-in / next bar) */
             if (!xtra_padrec_rec(fm1_ms)) poli_nav_reserved(MSG_NO_C2);
-        } else
-#endif
-#if POLI_ARP
-        if (poli_nav_xtra() == XW_CARP) {     /* Parity: REC on CLASSIC ARP = LATCH on / off (as REC = HOLD on ARPEGGIO) */
-            poli_arp_latch_toggle();
-            poli_nav_reserved(poli_arp_latched() ? MSG_CARP_LATCH : MSG_CARP_FREE);
         } else
 #endif
         if (poli_nav_xtra() == 0) {   /* Arp-Hold: REC on ARPEGGIO = ARP HOLD on / off */
@@ -361,24 +344,7 @@ static void app_main(void)
         midi_in();
         service_controls();
         /* Core2-FxSeq: the arpeggiator / step record take the keys; with both off this is fm1_in.notes */
-#if POLI_ARP
-        /* Parity: while the classic arp is on it takes the keys (as on the Elite), except where the keys have another
-           job: DRUM STEP, PAD REC and step record. Its clock runs every pass. */
-        poli_arp_page_show(poli_nav_xtra() == XW_CARP);
-        if (poli_arp_on() && !xtra_rec() && poli_nav_xtra() != 11
-#if POLI_PADREC
-            && poli_nav_xtra() != XW_PADREC
-#endif
-            ) {
-            (void)poli_arp_keys(fm1_in.notes, 0, fm1_ms);
-            polivoks_panel(xtra_keys(0u, polivoks_kb_oct(), fm1_ms), 0, 0, 0, 0, 0, 0, 0, 0, 0);
-        } else {
-            poli_arp_poll(fm1_ms);
-            polivoks_panel(xtra_keys(fm1_in.notes, polivoks_kb_oct(), fm1_ms), 0, 0, 0, 0, 0, 0, 0, 0, 0);
-        }
-#else
         polivoks_panel(xtra_keys(fm1_in.notes, polivoks_kb_oct(), fm1_ms), 0, 0, 0, 0, 0, 0, 0, 0, 0);
-#endif
         xtra_tick(fm1_ms);
         xf_service();
         poli_nav_view(&view);

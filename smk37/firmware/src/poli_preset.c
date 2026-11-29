@@ -31,9 +31,6 @@
  * overwrite one A/B copy. */
 
 #include "poli_preset.h"
-#if POLI_ARP
-#include "poli_arp.h"
-#endif
 #include "poli_name_font.inc"
 
 #define PV_LAYOUT 1u
@@ -338,9 +335,6 @@ static void pv_set(const uint8_t k[31], uint8_t sw, const uint8_t *x)
 {
     pv_mute_on();                  /* silent before the first new value lands */
     /* merge: the EXTRAS arpeggiator keeps running across a preset change, as on the FM-1 */
-#if POLI_ARP
-    poli_arp_clear();              /* Elite classic arp only; no-op on FM-1 */
-#endif
     poli_nav_patch_set(k, sw);
     poli_nav_patch_set_x(x);
     pv_mute_off();                 /* the next half fades in with the new sound */

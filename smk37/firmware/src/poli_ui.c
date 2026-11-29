@@ -15,6 +15,7 @@
  * Preset names use a third Terminus face (poli_name_font.inc, ter-u16b, 145
  * glyphs: A-Z a-z А-Я Ё а-я ё 0-9 and ' + - . / * ! ? # & ( ) : , _ =). */
 #include "poli_nav.h"
+#include "poli_xtra.h"
 #include "poli_preset.h"
 #include "polivoks.h"
 #include "poli_gui_font.inc"
@@ -1143,6 +1144,7 @@ static const char *xtra_title(int w)
 #if BOARD_SMK37
     case 12: return tr("PAD REC", "ЗАП. ПЭДОВ");   /* (Drum-Step: PAD REC 11 -> 12) */
 #endif
+    case XW_DSND: return tr("DRUM SOUND", "ЗВУК УДАРНЫХ");
     default: return tr("REVERB", "РЕВЕРБ");
     }
 }
@@ -1167,6 +1169,11 @@ static const char *xtra_label(int w, int i)
         static const char *const P_RU[4] = { "СЛОТ", "РЕЖИМ", "КВАНТ", "" };
         return poli_nav_lang() ? P_RU[i] : P_EN[i];
     }
+    if (w == XW_DSND) {
+        static const char *const D_EN[4] = { "LANE", "SOUND", "", "" };
+        static const char *const D_RU[4] = { "ДОРОЖКА", "ЗВУК", "", "" };
+        return poli_nav_lang() ? D_RU[i] : D_EN[i];
+    }
     if (w == 11 && i == 2) return poli_nav_lang() ? "АВТО" : "ONPLAY";   /* PLAY GEN: footer only, 4/6 glyphs, 32/48 px */
     if (w > 11) return "";
 #else
@@ -1187,6 +1194,11 @@ static const char *xtra_value(int w, int i, char *b)
         return "";
     }
 #endif
+    if (w == XW_DSND) {
+        if (i == 0) return XF_LANE_NAME[p];
+        if (i == 1) return p == 0 ? tr("AUTO", "АВТО") : xtra_snd_name(p - 1);
+        return "";
+    }
     if (w == 0 && i == 0) {
         static const char *const M_EN[7] = { "UP", "DOWN", "UP-DN", "RAND", "ORDER", "WANDER", "FROM SEQ" };
         static const char *const M_RU[7] = { "ВВЕРХ", "ВНИЗ", "ВВ-ВН", "СЛУЧ.", "ПОРЯД.", "БЛУЖД.", "ИЗ СЕКВ." };
@@ -1407,7 +1419,7 @@ static int draw_xtra_wd(int w, int y)
 static const uint16_t TREFOIL[15] = { 0x03E0, 0x07F0, 0x03E0, 0x03E0, 0x01C0, 0x0000, 0x01C0, 0x7DDF, 0x7DDF, 0x7E3F,
                                       0x3E3E, 0x3C1E, 0x1C1C, 0x0808, 0x0000 };
 #if BOARD_SMK37
-static int chern_page(int w) { return w == 2 || (w >= 6 && w <= 12); }   /* (Drum-Step: 11 DRUM STEP, 12 PAD REC) */
+static int chern_page(int w) { return w == 2 || (w >= 6 && w <= 13); }   /* (Drum-Step: 11, PAD REC 12, DRUM SOUND 13) */
 #else
 static int chern_page(int w) { return w == 2 || (w >= 6 && w <= 11); }   /* (Drum-Step: 11 DRUM STEP too) */
 #endif

@@ -43,9 +43,6 @@
 #ifndef BOARD_SMK37
 #define BOARD_SMK37 0
 #endif
-#ifndef POLI_ARP
-#define POLI_ARP 0
-#endif
 #endif
 
 /* Monosounds medians, not a factory drawing: 45%, 20%, 8.8% of the phase. */
@@ -103,9 +100,6 @@ static int32_t poli_vel_amt;            /* 0..127, 0 = velocity off */
 static int32_t poli_vel_scale = 32768;  /* of the sounding note: contour and amp level */
 static uint8_t poli_vel_next = 127u;    /* velocity of the note that starts the gate next */
 static uint8_t poli_panel_vel = 127u;    /* Elite keybed velocity for the next gate-on; default 127 */
-#if POLI_ARP
-static volatile uint8_t poli_arp_src;     /* Elite classic arp gate source; compiled out on FM-1 */
-#endif
 static uint8_t poli_lfo_restart;        /* KEY RESTART switch */
 static volatile uint8_t poli_lfo_rst;   /* request: restart the LFO cycle at the next block */
 static int32_t poli_kt_pct = 62;        /* 0 / 62 / 100 % keyboard tracking, pivot MIDI 60 */
@@ -162,9 +156,6 @@ void polivoks_init(void)
     poli_lfo_shape = 0;
     poli_tune = 0;
     poli_bend = 0;
-#if POLI_ARP
-    poli_arp_src = 0;
-#endif
     poli_detune = 0;
     poli_fm = 0;
     poli_lv1 = 32768;
@@ -237,9 +228,6 @@ void poli_suspend(void)
     poli_up_f = 0;
     poli_up_a = 0;
     poli_held_note = 0;
-#if POLI_ARP
-    poli_arp_src = 0;
-#endif
 }
 
 static void poli_eg_amt_push(void)
@@ -266,11 +254,7 @@ static void poli_recompute_gate(void)
        still down does not arm ВКЛ. A MIDI note-on is a new note and may. */
     if ((poli_key_on || poli_midi_on) && poli_keyhold)
         poli_held_note = 1u;
-#if POLI_ARP
-    if (poli_key_on || poli_midi_on || poli_arp_src)
-#else
     if (poli_key_on || poli_midi_on)
-#endif
         poli_gate = 1u;
     else if (poli_keyhold && poli_held_note)
         poli_gate = 1u;
@@ -294,24 +278,6 @@ void polivoks_panic(void)
 }
 
 
-#if POLI_ARP
-/* Elite classic arpeggiator note (poli_arp.c, main loop only; never TIMER5 or the audio ISR). */
-void polivoks_arp_gate(uint8_t note, uint8_t on, uint8_t vel)
-{
-    if (on) {
-        /* The arp owns the keybed while enabled. Its gates must not arm the
-           separate KEY HOLD latch; external MIDI still has its own source. */
-        poli_key_on = 0u;
-        poli_held_note = 0u;
-        poli_note = note > 126u ? 126u : note;
-        poli_note2 = 255u;
-        poli_vel_next = vel ? vel : 127u;
-        poli_arp_src = 1u;
-    } else
-        poli_arp_src = 0u;
-    poli_recompute_gate();
-}
-#endif
 
 void polivoks_midi(uint8_t status, uint8_t data1, uint8_t data2)
 {

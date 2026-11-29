@@ -68,12 +68,6 @@ static int16_t pos[SLOT_COUNT];
 static int nav_klo(int kind);
 static int nav_khi(int kind);
 static void lfo_push(void);
-#ifndef POLI_ARP
-#define POLI_ARP 0
-#endif
-#if POLI_ARP
-#include "poli_arp.c"      /* Elite classic arp (unity build; compiled out on the FM-1) */
-#endif
 
 static int32_t scale_u7(int p, int32_t lo, int32_t hi)
 {
@@ -567,9 +561,6 @@ static void apply_kind(int kind, int dv)
 
 static void place(int f, int rolling)
 {
-#if POLI_ARP
-    (void)poli_arp_page_close();   /* any page change leaves the ARP page */
-#endif
     f %= NAV_NWIN;
     if (f < 0) f += NAV_NWIN;
     flat = f;
@@ -588,9 +579,6 @@ void poli_nav_init(void)
 {
     int i;
     polivoks_init();
-#if POLI_ARP
-    poli_arp_init();
-#endif
     place(0, 0);             /* Generator I, section mode. HOME enters the roll. */
     lang = 0;
     msg = MSG_NONE;
@@ -666,9 +654,9 @@ void poli_nav_home(void)
 /* Drift-Full: ARPEGGIO, WANDER, SEQUENCER, DRUMS, GENERATE, DRUM DRIFT, GROOVE, DRUM FX, PERFORM, DELAY, REVERB */
 /* Elite pad-record: PAD REC (11) sits one click after DRUMS. FM-1 keeps the 11-page walk. */
 #if BOARD_SMK37
-static const int8_t XW_ORDER[NAV_XWIN] = { 0, 5, 1, 2, 11, 12, 8, 6, 7, 9, 10, 3, 4 };   /* Drum-Step: DRUM STEP, PAD REC */
+static const int8_t XW_ORDER[NAV_XWIN] = { 0, 5, 1, 2, 11, 12, XW_DSND, 8, 6, 7, 9, 10, 3, 4 };   /* + DRUM SOUND after PAD REC */
 #else
-static const int8_t XW_ORDER[NAV_XWIN] = { 0, 5, 1, 2, 11, 8, 6, 7, 9, 10, 3, 4 };   /* Drum-Step: DRUM STEP after DRUMS */
+static const int8_t XW_ORDER[NAV_XWIN] = { 0, 5, 1, 2, 11, XW_DSND, 8, 6, 7, 9, 10, 3, 4 };   /* + DRUM SOUND after DRUM STEP */
 #endif
 static int xw_pos(int w) { int i; for (i = 0; i < NAV_XWIN; i++) if (XW_ORDER[i] == w) return i; return 0; }
 void poli_nav_select_turn(int steps)
@@ -690,6 +678,16 @@ void poli_nav_select_turn(int steps)
     }
     msg = MSG_NONE;
     nav_gen++;
+}
+
+/* v1.3e: the SELECT encoder. During REC it moves the SEQ record cursor (no write) and keeps the SEQ window up so
+ * the moved cursor is on screen; with REC off it is the normal window walk above. */
+void poli_nav_select_enc(int steps)
+{
+    if (steps == 0) return;
+    if (!xtra_rec()) { poli_nav_select_turn(steps); return; }
+    xtra_rec_move(steps);
+    if (xw != 1) poli_nav_xtra_open(1);
 }
 
 void poli_nav_select_press(void)
@@ -864,9 +862,6 @@ void poli_nav_show_slot(int kind)
     if (kind <= SLOT_EMPTY || kind >= SLOT_COUNT)
         return;
     arp_was = xw >= 0;            /* merge: a fader / wheel page jump leaves an EXTRAS window */
-#if POLI_ARP
-    if (poli_arp_page_close()) arp_was = 1;   /* and leaves the classic ARP page */
-#endif
     xw = -1;
     for (f = 0; f < NAV_NWIN; f++) {
         for (k = 0; k < 4; k++) {
@@ -1191,23 +1186,9 @@ void poli_nav_midi(uint8_t status, uint8_t data1, uint8_t data2)
 {
     uint8_t st = (uint8_t)(status & 0xF0u);
     if (status >= 0xF8u) {         /* realtime: clock and transport, any channel (no engine effect before) */
-        if (status == 0xF8u) {
-            clk_tick();
-#if POLI_ARP
-            poli_arp_clock(nav_now_ms);
-#endif
-        }
-        else if (status == 0xFAu) { clk_n = 0; clk_start = 1u;
-#if POLI_ARP
-            poli_arp_start();
-#endif
-        }   /* Start: the next clock is beat 1 */
-        else if (status == 0xFBu || status == 0xFCu) {              /* Continue / Stop: new run, tempo held */
-            clk_n = 0;
-#if POLI_ARP
-            if (status == 0xFBu) poli_arp_continue(); else poli_arp_stop();
-#endif
-        }
+        if (status == 0xF8u) clk_tick();
+        else if (status == 0xFAu) { clk_n = 0; clk_start = 1u; }   /* Start: the next clock is beat 1 */
+        else if (status == 0xFBu || status == 0xFCu) clk_n = 0;      /* Continue / Stop: new run, tempo held */
         return;
     }
     /* Channel messages (notes, CC, pitch bend, pressure, program change,
@@ -1217,11 +1198,6 @@ void poli_nav_midi(uint8_t status, uint8_t data1, uint8_t data2)
         return;
     polivoks_midi(status, data1, data2);
     /* merge: the EXTRAS arpeggiator takes CC 120 / 123 in volt.c midi_in (xtra_midi -> xtra_panic), as on the FM-1 */
-#if POLI_ARP
-    /* Elite classic arp: CC 120, CC 123 and program change clear its gate, latch and held notes. */
-    if (st == 0xC0u || (st == 0xB0u && (data1 == 120u || data1 == 123u)))
-        poli_arp_clear();
-#endif
     if (st == 0xB0u && data1 != 120u && data1 != 123u)
         poli_nav_cc(data1, data2);
 }

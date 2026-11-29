@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
-/* Parity (23 Nov 2026): host frames of the FM-1 parity screens, EN and RU: PAD REC, CLASSIC ARP, FILTER (EG plot),
+/* Parity (23 Nov 2026): host frames of the FM-1 parity screens, EN and RU: PAD REC, FILTER (EG plot),
  * AMP EG (plot and dot), and a synth page with the analyser band fed by the engine's own output. Not firmware.
- *   shot_parity OUTDIR   -> OUTDIR/{en,ru}-{padrec,carp,filter,amp,spectrum}.ppm */
+ *   shot_parity OUTDIR   -> OUTDIR/{en,ru}-{padrec,filter,amp,spectrum}.ppm */
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
@@ -110,17 +110,6 @@ int main(int argc, char **argv)
         }
         poli_ui_draw();
         snprintf(path, sizeof path, "%s/%s-padrec.ppm", out, L); write_ppm(path);
-        /* CLASSIC ARP: on, UP-DN, 1/16, 2 octaves, LATCH, three keys */
-        poli_nav_xtra_open(0);
-        poli_nav_select_turn(1);
-        poli_arp_set_on(1);
-        poli_arp_set(ARP_UPDOWN, 4, 2, 60, 1);
-        for (i = 0; i < 400; i++) { (void)poli_arp_keys((1u << 0) | (1u << 4) | (1u << 7), 0, now_ms); run_ms(1); }
-        poli_arp_page_show(1);
-        poli_ui_draw();
-        snprintf(path, sizeof path, "%s/%s-carp.ppm", out, L); write_ppm(path);
-        poli_arp_clear();
-        poli_arp_set_on(0);
         polivoks_midi(0xB0, 123, 0);
         run_ms(500);
         /* FILTER: a held note, the filter EG partway */

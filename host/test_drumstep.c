@@ -60,27 +60,31 @@ int main(void)
         expect("white_key_map", ok && xtra_step_white(-1) == -1 && xtra_step_white(27) == -1,
                "16 whites -> kick..crash, no ghost; blacks -1");
     }
-    /* ---- navigation: DRUM STEP is window 11, one click after DRUMS, then GENERATE; 12 windows wrap */
+    /* ---- navigation: DRUM STEP is window 11, one click after DRUMS, then (PAD REC,) DRUM SOUND, GENERATE */
     reset();
     poli_nav_xtra_open(XW_DRUM);
     poli_nav_select_turn(1);
     ok = poli_nav_xtra() == XW_STEP;
-    /* Parity (23 Nov 2026): PAD REC sits right after DRUM STEP, CLASSIC ARP right after ARPEGGIO (14 windows) */
+    /* Parity (23 Nov 2026): PAD REC sits right after DRUM STEP (v1.3c: no CLASSIC ARP page; ARPEGGIO is followed by WANDER) */
 #if POLI_PADREC
     poli_nav_select_turn(1);
     ok = ok && poli_nav_xtra() == XW_PADREC;
 #endif
+#if POLI_DRUMSND
+    poli_nav_select_turn(1);
+    ok = ok && poli_nav_xtra() == XW_DSND;
+#endif
     poli_nav_select_turn(1);
     ok = ok && poli_nav_xtra() == XW_GEN;
-    poli_nav_select_turn(-1 - POLI_PADREC);
+    poli_nav_select_turn(-1 - POLI_PADREC - POLI_DRUMSND);
     ok = ok && poli_nav_xtra() == XW_STEP;
     poli_nav_select_turn(NAV_XWIN);
-    expect("nav_order", ok && poli_nav_xtra() == XW_STEP && NAV_XWIN == 12 + POLI_PADREC + POLI_ARP,
-           "DRUMS -> DRUM STEP -> (PAD REC ->) GENERATE; all windows wrap");
+    expect("nav_order", ok && poli_nav_xtra() == XW_STEP && NAV_XWIN == 12 + POLI_PADREC + POLI_DRUMSND,
+           "DRUMS -> DRUM STEP -> (PAD REC ->) (DRUM SOUND ->) GENERATE; all windows wrap");
     {
         poli_nav_view_t vw;
         poli_nav_view(&vw);
-        expect("nav_view", vw.section == NAV_SEC_XTRA && vw.xtra == XW_STEP && vw.window == 4 + POLI_ARP &&
+        expect("nav_view", vw.section == NAV_SEC_XTRA && vw.xtra == XW_STEP && vw.window == 4 &&
                vw.nwindows == NAV_XWIN && vw.flat == NAV_NWIN + XW_STEP, "section 5, DRUM STEP's place in the walk");
     }
     /* ---- the cursor (K1) 0..15, K3 / K4 empty, SEL = DRUMS on / off */

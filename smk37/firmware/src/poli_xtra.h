@@ -84,6 +84,14 @@ typedef struct {
 extern xf_par_t xf_par;                         /* poli_xtra.c */
 extern xf_stat_t xf_st;
 
+#include "poli_drum_smp.h"
+#ifndef POLI_DRUMSND
+#define POLI_DRUMSND 1
+#endif
+enum { XW_DSND = 13 };                          /* v1.3: DRUM SOUND (after PAD REC 12 on the Elite) */
+void xtra_set_c2(int s, uint32_t late);
+int xtra_fx_wanted(void);
+
 uint32_t xtra_keys(uint32_t keys, int kb_oct, uint32_t now);
 #if BOARD_SMK37
 uint64_t xtra_keys_smk(uint64_t keys, const volatile uint8_t *vel, int kb_oct, uint32_t now);

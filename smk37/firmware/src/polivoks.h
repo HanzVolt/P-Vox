@@ -44,7 +44,6 @@ void polivoks_init(void);
 void polivoks_render(int32_t *out, uint32_t n);
 void polivoks_midi(uint8_t status, uint8_t data1, uint8_t data2);
 void polivoks_panic(void);
-void polivoks_arp_gate(uint8_t note, uint8_t on, uint8_t vel); /* arpeggiator gate source (main loop) */
 void polivoks_panel(uint64_t keys, int shape_enc, int bp_edge, int rep_f_edge,
                     int rep_a_edge, int glide_edge, int lfo_edge,
                     int32_t cut_enc, int32_t res_enc, int32_t drv_enc);

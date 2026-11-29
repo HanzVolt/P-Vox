@@ -20,9 +20,9 @@ enum {
     NAV_SEC_XTRA = 5         /* Core2-FxSeq: the ADDED features (ARP, SEQ, DRUMS, DELAY, REVERB), not Polivoks */
 };
 #if defined(BOARD_SMK37) && BOARD_SMK37
-enum { NAV_XWIN = 13 };   /* Elite pad-record: + PAD REC after DRUMS. Drum-Step: + 11 DRUM STEP (PAD REC now 12) */
+enum { NAV_XWIN = 14 };   /* Elite: + PAD REC, + DRUM SOUND after PAD REC. Drum-Step: 11, PAD REC 12, DRUM SOUND 13 */
 #else
-enum { NAV_XWIN = 12 };   /* Drift-Full: + 8 GENERATE, 9 DRUM FX, 10 PERFORM. Drum-Step: + 11 DRUM STEP */
+enum { NAV_XWIN = 13 };   /* Drift-Full + DRUM SOUND after DRUM STEP */
 #endif
 /* was: enum { NAV_XWIN = 8 }; */   /* Wander-Drift: 8 (ids 5 WANDER, 6 DRUM DRIFT, 7 GROOVE; poli_nav.c XW_ORDER) */
 enum { NAV_XWIN_C2 = 5 };       /* their windows: ARP, SEQ, DRUMS, DELAY, REVERB (flat 12..16, outside the HOME roll) */
@@ -89,6 +89,7 @@ void poli_nav_init(void);
 void poli_nav_section(int section);       /* opens that section's first window */
 void poli_nav_home(void);                 /* rolling mode, starts at Generator I */
 void poli_nav_select_turn(int steps);     /* section wrap, or the 12-window roll */
+void poli_nav_select_enc(int steps);      /* v1.3e: the SELECT encoder (REC on: move the SEQ record cursor) */
 void poli_nav_select_press(void);         /* SEL: the window's one switch, if any */
 void poli_nav_knob(int index, int steps); /* K1..K4, index 0..3 */
 void poli_nav_tick_ms(uint32_t ms);      /* main-loop time for encoder acceleration */

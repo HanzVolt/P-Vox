@@ -8,9 +8,10 @@
  *           A time change crossfades the two read points over one half (no click).
  *   REVERB  Schroeder-Moorer: per side 4 combs with a one-pole damper in the loop, then 2 allpasses (g 0.5);
  *           left and right lengths differ (stereo spread). SIZE = comb feedback 0.70..0.94, DAMP, LEVEL.
- *   DRUMS   (Wander-Drift, 16 Nov 2026) a two-kit drum machine, mono into both sides: 26 synthesized
- *           instruments in an 808-style and a 909-style family (poli_xtra.c XT_VOICE), played by a pool of 6
- *           voices (xf_drum_hit, xf_drums_render). No samples. Hits come from the main program through a ring.
+ *   DRUMS   (Wander-Drift, 16 Nov 2026; v1.3 samples) a two-kit drum machine, mono into both sides: 26 synthesized
+ *           instruments in an 808-style and a 909-style family (poli_xtra.c XT_VOICE) plus 22 IMA sample instruments,
+ *           played by a pool of 6 voices (xf_drum_hit, xf_drums_render). Hits come from the main program through a ring.
+ *           Sample decode runs in the core-1 job, from a RAM prefetch ring, never in the audio interrupt, never from flash.
  *
  * All of it is the "added" signal (xf_wet). It is turned down when the dry voice plus it would pass 32600
  * (the headroom stage below), so the output clamps (polivoks_render's +-30000, out_gain_block's +-32767)
@@ -162,6 +163,7 @@ XF_IN void xf_rev_clear(void)
  * else a free one, else the quietest. Each voice: a tone path (parabolic sine, pitch envelope) and a noise / metal
  * path (noise + up to 6 square oscillators -> state-variable filter), envelopes every 16 samples. Rendered voice
  * by voice into xf_dbuf for the half, then mixed in the sample loop below. */
+
 typedef struct {
     int32_t inst;                        /* -1 free */
     uint32_t ph;
@@ -176,10 +178,99 @@ static xf_dvoice_t xf_dv[XF_DV] XT_KEEP;
 static int32_t xf_dbuf[XF_N] XT_KEEP;
 static int32_t xf_sbuf[XF_N] XT_KEEP;    /* Drift-Full: the drums' echo / reverb send bus */
 static int32_t xf_vbuf[XF_N] XT_KEEP;    /* Drift-Full: one voice, before its drive and its send */
+
+/* IMA step tables in RAM (copied at init). A .rodata table would be XIP; core 1 may not read it. */
+static int16_t xf_ima_step[89] PV_FEAT_BSS;
+static int8_t xf_ima_idx[8] PV_FEAT_BSS;
+typedef struct {
+    int32_t on, pred, ima_idx, s0, s1, done, starve;
+    uint32_t nib, acc, rate, gen, slot;
+} xf_smp_voice_t;
+static xf_smp_voice_t xf_sv[XF_DV] PV_FEAT_BSS;
+
+static void xf_ima_init_ram(void)
+{
+    static const int16_t ST[89] = {
+        7, 8, 9, 10, 11, 12, 13, 14, 16, 17, 19, 21, 23, 25, 28, 31, 34, 37, 41, 45, 50, 55, 60, 66, 73, 80, 88,
+        97, 107, 118, 130, 143, 157, 173, 190, 209, 230, 253, 279, 307, 337, 371, 408, 449, 494, 544, 598, 658,
+        724, 796, 876, 963, 1060, 1166, 1282, 1411, 1552, 1707, 1878, 2066, 2272, 2499, 2749, 3024, 3327, 3660,
+        4026, 4428, 4871, 5358, 5894, 6484, 7132, 7845, 8630, 9493, 10442, 11487, 12635, 13899, 15289, 16818,
+        18500, 20350, 22385, 24623, 27086, 29794, 32767
+    };
+    static const int8_t IX[8] = { -1, -1, -1, -1, 2, 4, 6, 8 };
+    uint32_t i;
+    for (i = 0; i < 89u; i++) xf_ima_step[i] = ST[i];
+    for (i = 0; i < 8u; i++) xf_ima_idx[i] = IX[i];
+}
+
+XF_IN void xf_c1_kill(uint32_t j)
+{
+    xf_dv[j].inst = -1;
+    xf_dv[j].tenv = xf_dv[j].nenv = 0;
+    xf_dv[j].bursts = 0;
+    xf_sv[j].on = 0;
+}
+
+XF_IN int32_t xf_c1_is_oh(int32_t inst)
+{
+    uint32_t si;
+    if (inst == 5 || inst == 19) return 1;      /* DI_OH8, DI_OH9 */
+    if (inst == xf_oh_now && inst >= 0) return 1;
+    if (inst >= (int32_t)XF_SMP_BASE && inst < (int32_t)(XF_SMP_BASE + XF_SMP_N)) {
+        si = (uint32_t)inst - XF_SMP_BASE;
+        return xf_smp_info[si].is_oh;
+    }
+    return 0;
+}
+
+XF_IN int32_t xf_c1_is_ch(int32_t inst)
+{
+    uint32_t si;
+    if (inst == 4 || inst == 18) return 1;      /* DI_CH8, DI_CH9 */
+    if (inst >= (int32_t)XF_SMP_BASE && inst < (int32_t)(XF_SMP_BASE + XF_SMP_N)) {
+        si = (uint32_t)inst - XF_SMP_BASE;
+        return xf_smp_info[si].is_ch;
+    }
+    return 0;
+}
+
+XF_IN int32_t xf_c1_ima(xf_smp_voice_t *s, xf_smp_ring_t *r)
+{
+    uint32_t bi, n = s->nib;
+    uint8_t b, c;
+    int32_t st, d, pred, idx;
+    if (n >= r->nsamp) { s->done = 1; return s->s1; }
+    bi = n >> 1;
+    if (bi >= r->filled) {
+        xf_smp_underrun++;
+        s->starve = 1;
+        return 0;
+    }
+    b = r->buf[bi & (XF_SMP_RING - 1u)];
+    c = (n & 1u) ? (uint8_t)(b >> 4) : (uint8_t)(b & 15u);
+    st = xf_ima_step[s->ima_idx];
+    d = st >> 3;
+    if (c & 4u) d += st;
+    if (c & 2u) d += st >> 1;
+    if (c & 1u) d += st >> 2;
+    pred = s->pred;
+    pred = (c & 8u) ? pred - d : pred + d;
+    if (pred > 32767) pred = 32767;
+    if (pred < -32768) pred = -32768;
+    idx = s->ima_idx + (int32_t)xf_ima_idx[c & 7u];
+    if (idx < 0) idx = 0;
+    if (idx > 88) idx = 88;
+    s->pred = pred;
+    s->ima_idx = idx;
+    s->nib = n + 1u;
+    if (n & 1u) r->consumed = bi + 1u;
+    return pred;
+}
+
 XF_IN void xf_drums_clear(void)
 {
     uint32_t j;
-    for (j = 0; j < XF_DV; j++) { xf_dv[j].inst = -1; xf_dv[j].tenv = xf_dv[j].nenv = 0; xf_dv[j].bursts = 0; }
+    for (j = 0; j < XF_DV; j++) { xf_c1_kill(j); }
 }
 XF_IN int32_t xf_drums_active(void)
 {
@@ -189,29 +280,59 @@ XF_IN int32_t xf_drums_active(void)
 }
 XF_C1 void xf_c1_drum_hit(uint32_t e)   /* (its own function in .c1_text: the hit loop stays small) */
 {
-    uint32_t in = e & 255u, vel = (e >> 8) & 255u, pm = e >> 16, j, k;
-    int32_t lvl = (int32_t)vel * 258, best = 0x7FFFFFFF;
+    uint32_t in = e & 255u, vel = (e >> 8) & 255u, pm = e >> 16, j, k, si, slot;
+    int32_t lvl = (int32_t)vel * 258, best = 0x7FFFFFFF, kick = 0, send = 0;
     xf_dvoice_t *v = 0;
-    const xf_patch_t *p;
-    if (in >= XF_DI) return;
-    p = &xf_patch[in];
-    for (j = 0; j < XF_DV; j++) {
-        if (p->choke >= 0 && xf_dv[j].inst == p->choke) { xf_dv[j].inst = -1; xf_dv[j].tenv = xf_dv[j].nenv = 0; xf_dv[j].bursts = 0; }
-        if (xf_dv[j].inst == (int32_t)in) v = &xf_dv[j];
+    const xf_patch_t *p = 0;
+    if (in >= XF_DI + XF_SMP_N) return;
+    if (xf_c1_is_ch((int32_t)in)) {
+        for (j = 0; j < XF_DV; j++)
+            if (xf_c1_is_oh(xf_dv[j].inst)) xf_c1_kill(j);
+    }
+    if (in < XF_DI) {
+        p = &xf_patch[in];
+        for (j = 0; j < XF_DV; j++) {
+            if (p->choke >= 0 && xf_dv[j].inst == p->choke) xf_c1_kill(j);
+            if (xf_dv[j].inst == (int32_t)in) v = &xf_dv[j];
+        }
+        kick = p->kick; send = p->send;
+    } else {
+        si = in - XF_DI;
+        kick = xf_smp_info[si].kick; send = xf_smp_info[si].send;
+        for (j = 0; j < XF_DV; j++)
+            if (xf_dv[j].inst == (int32_t)in) v = &xf_dv[j];
     }
     if (!v) for (j = 0; j < XF_DV; j++) if (xf_dv[j].inst < 0) { v = &xf_dv[j]; v->lp = v->bp = 0; break; }
     if (!v) for (j = 0; j < XF_DV; j++) {
         int32_t l = xf_dv[j].tenv + xf_dv[j].nenv;
         if (l < best) { best = l; v = &xf_dv[j]; }
     }
-    if (p->kick && xf_par.duck_on) {     /* Drift-Full: the kick ducks the voice and the returns */
+    if (kick && xf_par.duck_on) {     /* Drift-Full: the kick ducks the voice and the returns */
         int32_t dd = xf_par.duck_depth * (int32_t)vel / 127;
         if (dd > xs.duck) xs.duck = dd;
     }
+    j = (uint32_t)(v - xf_dv);
     v->inst = (int32_t)in;
-    v->kick = p->kick; v->send = p->send;
+    v->kick = kick; v->send = send;
     v->lp = v->bp = 0;
     v->ph = 0;
+    if (in >= XF_DI) {
+        xf_smp_ring_t *r = 0;
+        xf_smp_voice_t *s = &xf_sv[j];
+        for (slot = 0; slot < XF_DV; slot++)
+            if (xf_smp_ring[slot].inst == (int32_t)in) { r = &xf_smp_ring[slot]; break; }
+        s->on = 1;
+        s->pred = 0; s->ima_idx = 0; s->nib = 0; s->acc = 0; s->done = 0; s->starve = 0;
+        s->s0 = 0; s->s1 = 0;
+        s->rate = (125u * (pm ? pm : 4096u)) / 32u;
+        if (!s->rate) s->rate = 16000u;
+        s->slot = r ? slot : 0;
+        s->gen = r ? r->gen : 0;
+        v->tenv = 32767; v->nenv = 0; v->bursts = 0; v->nlev = lvl;
+        if (r && r->filled) s->s1 = xf_c1_ima(s, r);
+        return;
+    }
+    xf_sv[j].on = 0;
     v->tenv = xf_mq(p->tamp, lvl);
     v->penv = 32767;
     v->nlev = (p->namp || p->mn) ? lvl : 0;
@@ -235,6 +356,38 @@ XF_C1 void xf_c1_drums_render(void)
     for (j = 0; j < XF_DV; j++) {
         xf_dvoice_t *v = &xf_dv[j];
         if (v->inst < 0) continue;
+        if (xf_sv[j].on) {
+            xf_smp_voice_t *s = &xf_sv[j];
+            xf_smp_ring_t *r = &xf_smp_ring[s->slot];
+            int32_t lvl = v->nlev ? v->nlev : 32767, fade = 32767;
+            if (r->inst != v->inst && r->gen != s->gen) { /* ring was stolen: fade out */ s->done = 1; }
+            for (i = 0; i < XF_N; i++) {
+                int32_t y, dlt;
+                if (s->starve) {             /* flash-off underrun: fade to silence, no click */
+                    fade -= 128;
+                    if (fade < 0) fade = 0;
+                    xf_vbuf[i] = xf_mq(s->s1, fade);
+                    if (!fade) { s->done = 1; }
+                    continue;
+                }
+                s->acc += s->rate;
+                while (s->acc >= 44100u) {
+                    s->acc -= 44100u;
+                    s->s0 = s->s1;
+                    s->s1 = xf_c1_ima(s, r);
+                }
+                dlt = s->s1 - s->s0;
+                y = s->s0 + (dlt * (int32_t)(s->acc >> 2)) / 11025;
+                xf_vbuf[i] = xf_mq(y, lvl);
+                if (s->done) { xf_vbuf[i] = 0; }
+            }
+            {
+                uint32_t left = r->nsamp > s->nib ? r->nsamp - s->nib : 0u;
+                v->tenv = left > 32767u ? 32767 : (int32_t)left;
+                v->nenv = 0;
+            }
+            goto xf_voice_bus;
+        }
         for (b = 0; b < XF_N; b += 16u) {
             int32_t te, ne, inc, ma = v->mamp, na = v->namp, f = v->f, q = v->q, lp = v->lp, bp = v->bp, mode = v->mode, mn = v->mn;
             v->tenv = xf_mq(v->tenv, v->tdec);
@@ -277,6 +430,7 @@ XF_C1 void xf_c1_drums_render(void)
                 v->lp = lp; v->bp = bp;
             }
         }
+    xf_voice_bus:
         {                                /* Drift-Full: the kick's drive (a cubic soft clip), the send bus */
             int32_t isk = v->kick && kd > 4096, sn = v->send;
             for (i = 0; i < XF_N; i++) {
@@ -291,7 +445,8 @@ XF_C1 void xf_c1_drums_render(void)
                 if (sn) xf_sbuf[i] += xf_mq(x, sn);
             }
         }
-        if (v->tenv < 8 && v->nenv < 8 && !v->bursts) { v->inst = -1; v->tenv = v->nenv = 0; }
+        if (xf_sv[j].on && xf_sv[j].done) xf_c1_kill(j);
+        else if (!xf_sv[j].on && v->tenv < 8 && v->nenv < 8 && !v->bursts) { xf_c1_kill(j); }
     }
     xs.rng = rng;
     if (cr) {                            /* BREAK / HARD: the dry drums, sample-held and coarser */
@@ -687,6 +842,7 @@ void xf_init(void)
     xs.rng = 0x2545F491u;
     xs.g = 32768;
     xf_keep = -1;
+    xf_ima_init_ram();
     xf_drums_clear();
     xf_st.magic = 0x32434658u;           /* "XFC2" */
     xf_st.idle = 1;
@@ -740,3 +896,14 @@ void xf_service(void)
     else if (xf_run && xf_st.idle)
         xf_run = 0;
 }
+
+#ifdef DINGHY_HOST
+void xf_host_render_half(int32_t *o)
+{
+    xf_run = 1;
+    xf_isr_mix(o);
+}
+int xf_host_voice_inst(int j) { return (j < 0 || j >= (int)XF_DV) ? -1 : (int)xf_dv[j].inst; }
+int xf_host_voice_sample(int j) { return (j < 0 || j >= (int)XF_DV) ? 0 : (int)xf_sv[j].on; }
+uint32_t xf_host_underrun(void) { return xf_smp_underrun; }
+#endif

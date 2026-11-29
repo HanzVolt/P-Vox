@@ -223,14 +223,21 @@ static int area_save(uint32_t at, uint32_t sectors, uint32_t magic, const void *
     if (!flash_ok || n > sectors * 0x1000u - sizeof h)
         return -1;
     h[2] = crc32(p, n);
+    xf_smp_flash_hold = 1u;                     /* v1.3: core 0 stops prefetch; core 1 stays on the RAM ring */
     for (k = 0; k < sectors; k++) {
         fm1_wdt_feed();                         /* (~50 ms an erase) */
-        if ((rc = fl_erase4k(at + k * 0x1000u, &took)) != 0)
+        if ((rc = fl_erase4k(at + k * 0x1000u, &took)) != 0) {
+            xf_smp_flash_hold = 0u;
             return rc;
+        }
     }
-    if ((rc = fl_write(at + sizeof h, p, n)) != 0)
+    if ((rc = fl_write(at + sizeof h, p, n)) != 0) {
+        xf_smp_flash_hold = 0u;
         return rc;
-    return fl_write(at, (const uint8_t *)h, sizeof h);   /* the header last: a cut save stays invalid */
+    }
+    rc = fl_write(at, (const uint8_t *)h, sizeof h);   /* the header last: a cut save stays invalid */
+    xf_smp_flash_hold = 0u;
+    return rc;
 }
 /* one sector each, up to SECTOR_MAX bytes; 0: done. A load that fails leaves p as it was (a copy first) */
 static int sector_load(uint32_t at, void *p, uint32_t n)

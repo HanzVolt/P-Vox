@@ -66,7 +66,7 @@ int main(void)
         expect("white_key_map", ok && xtra_step_white(-1) == -1 && xtra_step_white(27) == -1,
                "16 whites -> kick..crash, no ghost; blacks -1");
     }
-    /* ---- navigation: DRUM STEP is window 11, one click after DRUMS, then PAD REC (12), GENERATE; 13 windows wrap */
+    /* ---- navigation: DRUM STEP is window 11, one click after DRUMS, then PAD REC (12), DRUM SOUND, GENERATE; 14 windows wrap */
     reset();
     poli_nav_xtra_open(XW_DRUM);
     poli_nav_select_turn(1);
@@ -74,17 +74,30 @@ int main(void)
     poli_nav_select_turn(1);
     ok = ok && poli_nav_xtra() == XW_PADREC;
     poli_nav_select_turn(1);
+    ok = ok && poli_nav_xtra() == XW_DSND;
+    poli_nav_select_turn(1);
     ok = ok && poli_nav_xtra() == XW_GEN;
-    poli_nav_select_turn(-2);
+    poli_nav_select_turn(-3);
     ok = ok && poli_nav_xtra() == XW_STEP;
     poli_nav_select_turn(NAV_XWIN);
-    expect("nav_order", ok && poli_nav_xtra() == XW_STEP && NAV_XWIN == 13,
-           "DRUMS -> DRUM STEP -> PAD REC -> GENERATE; 13 wrap");
+    expect("nav_order", ok && poli_nav_xtra() == XW_STEP && NAV_XWIN == 14,
+           "DRUMS -> DRUM STEP -> PAD REC -> DRUM SOUND -> GENERATE; 14 wrap");
     {
         poli_nav_view_t vw;
         poli_nav_view(&vw);
-        expect("nav_view", vw.section == NAV_SEC_XTRA && vw.xtra == XW_STEP && vw.window == 4 && vw.nwindows == 13 &&
-               vw.flat == NAV_NWIN + XW_STEP, "section 5, position 5 of 13");
+        expect("nav_view", vw.section == NAV_SEC_XTRA && vw.xtra == XW_STEP && vw.window == 4 && vw.nwindows == 14 &&
+               vw.flat == NAV_NWIN + XW_STEP, "section 5, position 5 of 14");
+    }
+    {   /* v1.3c: the Elite's classic arp is gone; ARPEGGIO is followed straight by WANDER and the walk is 14 windows */
+        poli_nav_xtra_open(XW_ARP);
+        poli_nav_select_turn(1);
+        ok = poli_nav_xtra() == 5;
+        poli_nav_select_turn(-1);
+        ok = ok && poli_nav_xtra() == XW_ARP;
+        poli_nav_select_turn(NAV_XWIN);
+        ok = ok && poli_nav_xtra() == XW_ARP;
+        expect("arpeggio_walk_no_classic", ok, "ARPEGGIO -> WANDER, back, and 14 clicks wrap to ARPEGGIO");
+        poli_nav_xtra_open(XW_STEP);                 /* (the checks below start on DRUM STEP) */
     }
     {   /* PAD REC keeps its own knobs at its new number; DRUM STEP's are STEP / CHANCE */
         ok = xtra_hi(XW_PADREC, 0) == XT_PADREC_SLOTS - 1 && xtra_hi(XW_PADREC, 1) == 1 && xtra_hi(XW_STEP, 0) == 15 &&

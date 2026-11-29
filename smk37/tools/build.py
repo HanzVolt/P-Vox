@@ -57,7 +57,7 @@ SDK_SHA256 = {
 
 BOARD = "fm1"                       # fm1 (default) or smk37: BOARD env or --board
 BOARD_PREFIX = {"fm1": "FM-1_90", "smk37": "SMK-37 Pro_90"}   # identity: prefix + minor (0: FM-1_900 / SMK-37 Elite_900 with MODEL=elite)
-BOARD_DEFS = {"fm1": ["-DPOLI_ARP=0"], "smk37": ["-DBOARD_SMK37=1", "-DPOLI_ARP=1"]}
+BOARD_DEFS = {"fm1": [], "smk37": ["-DBOARD_SMK37=1"]}
 BOARD_INCDIR = {"fm1": "firmware/board_fm1", "smk37": "firmware/board_smk37"}
 BOARD_INCDIRS = {"fm1": ["firmware/board_fm1", "firmware/board_smk37"], "smk37": ["firmware/board_smk37"]}
 MODELS = {"pro": "SMK-37 Pro", "elite": "SMK-37 Elite", "mke": "MKE-P37"}   # smk37: one keyboard, three names

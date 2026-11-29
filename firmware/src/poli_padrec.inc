@@ -113,12 +113,11 @@ int xtra_padrec_skip_lane(int l, int st)
 static void pr_fire_lane(int l)
 {
     int f = xt_flavour();
-    const uint8_t *map = XT_KF_LANE[f];
     uint32_t in, pm = 4096u, vel;
     if (l < 0 || l > 16 || xt.c2 != 3) return;
-    in = map[l];
+    in = xt_lane_inst((uint32_t)l, f);
     vel = XT_LANE_VEL[l];
-    if (l == L_KICK) { if (pr.work.lng && f == KF_808) in = DI_BDL8; pm = XT_KF_KPM[f]; }
+    if (l == L_KICK) pm = XT_KF_KPM[f];
     xt_hit(in, vel, pm);
 }
 
