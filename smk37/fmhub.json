@@ -1,14 +1,14 @@
 {
-  "what": "A Polivoks-style synthesizer for the M-VAVE FM-1, with a 64-step sequencer, DRUM STEP, PAD REC, ONPLAY on K3, 12-pattern drum packs, live transpose, and a drum pattern saved across power cycles. Tested on real hardware by Hans Volt.",
+  "what": "P-Vox for the M-VAVE FM-1: a Polivoks-style synth with a 64-step sequencer, DRUM STEP, PAD REC, ONPLAY on K3, live transpose, a splash screen and boot sound, user drum swap so you can load your own drum sounds, a live oscilloscope of the output, and smooth cutoff glide on the filter.",
   "author": "Hans Volt",
   "kinds": [
     "synth"
   ],
   "image": "docs/card.png",
-  "sounds": "own: boot voice is Hans Volt's own recording of the line Polivoks by Hans Volt; Hans-supplied licensed one-shot samples (local v1.3 test build, not a hub listing)",
+  "sounds": "own: boot voice is Hans Volt's own recording of the line Polivoks by Hans Volt; Hans-supplied licensed one-shot drum samples",
   "cheat": "https://raw.githubusercontent.com/HanzVolt/P-Vox/main/docs/P-Vox_User_Manual.pdf",
   "smk37": {
-    "what": "Polivoks on the SMK-37 Elite — 37 velocity keys, 16 RGB pads, 8 encoders, 4 faders, two wheels. Same engine as the FM-1 build: 64-step sequencer, DRUM STEP, PAD REC, ONPLAY on K7. Branded Polivokz to avoid the Formanta trademark. Tested on real hardware by Hans Volt.",
+    "what": "P-Vox on the SMK-37 Elite: 37 velocity keys, 16 RGB pads, 8 encoders, 4 faders and two wheels, with a 64-step sequencer, DRUM STEP, PAD REC, ONPLAY on K7, splash screen and boot sound, user drum swap so you can load your own drum sounds, a live oscilloscope of the output, and smooth cutoff glide.",
     "image": "docs/smk37-card.png",
     "install": "https://raw.githubusercontent.com/HanzVolt/P-Vox/main/docs/smk37-install.html",
     "guide": "https://raw.githubusercontent.com/HanzVolt/P-Vox/main/docs/P-Vox_User_Manual.pdf"
