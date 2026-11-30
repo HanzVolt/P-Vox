@@ -250,10 +250,10 @@ int main(int argc, char **argv)
     else
         printf("PASS amp_after_updates\n");
 
-    /* No leftover orange from a long release after shrinking to R=0. */
+    /* v1.3l: the AMP EG box is the oscilloscope. In silence (no audio here) it shows a flat line only:
+     * no orange anywhere in the box except the two middle rows, after the envelope knobs moved. */
     {
-        smk_ampenv_geom_t g;
-        int x, y, w, h, xi, yi, stray = 0;
+        int x, y, w, h, xi, yi, mid, stray = 0;
         set_adsr(0, 32, 64, 127);
         now += 50;
         partial_update(now);
@@ -261,18 +261,20 @@ int main(int argc, char **argv)
         now += 50;
         partial_update(now);
         ampenv_plot_rect(&x, &y, &w, &h);
-        env_plot_geom(1, x, y, w, h, &g);
+        mid = y + h / 2;
         for (yi = y + 1; yi < y + h - 1; yi++) {
-            for (xi = g.x_end + 2; xi < x + w - 1; xi++) {
+            if (yi == mid || yi == mid - 1)
+                continue;
+            for (xi = x + 1; xi < x + w - 1; xi++) {
                 if (pix(xi, yi) == COL_OR_HOST)
                     stray++;
             }
         }
         if (stray) {
-            printf("FAIL amp_stray_release_pixels %d\n", stray);
+            printf("FAIL amp_scope_flat_in_silence %d\n", stray);
             fail++;
         } else {
-            printf("PASS amp_stray_release_pixels\n");
+            printf("PASS amp_scope_flat_in_silence\n");
         }
         if (!check_frame(&fr, "amp_after_shrink", &bad))
             fail++;

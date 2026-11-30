@@ -1,7 +1,9 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
 /* Polivoks load screen (Hans, 2026-11-12, locked design): black, then ПОЛИВОКС (Terminus Bold 10x18 wordmark
  * face at 2x, cream) at the top and the FORM / HanzVolt HV logo directly underneath; both fade in together;
- * then the voice "Polivoks by Hans Volt" (Hans Volt's own recording); then straight to the synth page (no hold, no fade-out).
+ * then the voice "Polivoks by Hans Volt" (Hans Volt's own recording); then Hans's P-VOX panel photograph
+ * for 2 seconds while a Rough Reese (DARK slot 65) sting plays (sounding A1, a quick filter sweep); then the synth page.
+ * A key or button press skips the rest of the 2 s splash. The sting does not change the loaded preset or the last-slot save.
  *
  * This code is GPL-3.0-only. The HV logo data it draws (poli_boot_logo.h) is NOT: (C) Hans Volt (HanzVolt),
  * all rights reserved, see ATTRIBUTION.txt. The voice data (poli_boot_voice.h) is Hans Volt's own recording;
@@ -19,6 +21,7 @@
  * last synth half: silence). */
 #include "poli_boot_logo.h"
 #include "poli_boot_voice.h"
+#include "poli_boot_splash.h"
 
 #define BOOT_WORD_Y 4          /* ПОЛИВОКС cell 36 rows: 4..39 (ink 10..35) */
 #define BOOT_LOGO_Y 48         /* HV logo 188 rows: 48..235; 12 rows between the letters' ink and the logo */
@@ -33,13 +36,27 @@ _Static_assert(240u * BOOT_STRIP_H <= CV_MAX, "boot strip exceeds the canvas");
 /* Host-test counters (host/test_boot.c defines POLI_BOOT_TEST). The device build keeps no boot state in RAM,
  * so no static of the synth moves (the ISR path's code stays instruction-for-instruction the same). */
 #ifdef POLI_BOOT_TEST
-static uint32_t boot_frames, boot_halves, boot_timeout;
+static uint32_t boot_frames, boot_halves, boot_timeout, boot_splash_frames, boot_splash_ms, boot_splash_skipped;
+static uint8_t boot_skip_req;
 #define BOOT_COUNT(x) ((x)++)
 #define BOOT_FLAG(x) ((x) = 1u)
 #else
 #define BOOT_COUNT(x) ((void)0)
 #define BOOT_FLAG(x) ((void)0)
 #endif
+
+/* v1.3j: the panel photograph after the voice, and the Rough Reese sting under it. */
+#define BOOT_SPLASH_MS 2000u
+#define BOOT_STING_NOTE 45u         /* A2; Rough Reese footage is -1, so this sounds as A1 */
+#define BOOT_STING_VEL  127u
+#define BOOT_SWEEP_UP_MS 90u        /* cutoff opens quickly */
+#define BOOT_SWEEP_DOWN_MS 220u     /* then settles */
+#define BOOT_CUT_START 18
+#define BOOT_CUT_PEAK  108
+#define BOOT_CUT_HOLD  72
+#define BOOT_NOTE_OFF_MS 1750u      /* release into the last 250 ms of the 2 s */
+_Static_assert(POLI_SPLASH_W == 240 && POLI_SPLASH_H == 240, "splash is a full screen");
+_Static_assert(240u * BOOT_STRIP_H <= CV_MAX, "splash strip exceeds the canvas");
 
 static uint16_t boot_dim(uint16_t c, uint32_t k)   /* brightness k 0..256, as FORM splash_dim */
 {
@@ -241,12 +258,107 @@ static void boot_voice_play(void)
     fm1_irq_on();
 }
 
+static int boot_lerp(int a, int b, uint32_t num, uint32_t den)
+{
+    if (den == 0u || num >= den)
+        return b;
+    return a + (int)(((int32_t)(b - a) * (int32_t)num) / (int32_t)den);
+}
+
+static void boot_sting_cut(uint32_t e)
+{
+    int p;
+    if (e < BOOT_SWEEP_UP_MS)
+        p = boot_lerp(BOOT_CUT_START, BOOT_CUT_PEAK, e, BOOT_SWEEP_UP_MS);
+    else if (e < BOOT_SWEEP_UP_MS + BOOT_SWEEP_DOWN_MS)
+        p = boot_lerp(BOOT_CUT_PEAK, BOOT_CUT_HOLD, e - BOOT_SWEEP_UP_MS, BOOT_SWEEP_DOWN_MS);
+    else
+        p = BOOT_CUT_HOLD;
+    poli_cut = poli_cut_of_knob(p);
+}
+
+static void boot_splash_draw(void)
+{
+    uint16_t pal[POLI_SPLASH_NCOL];
+    uint32_t ci;
+    int origin, y, x;
+    for (ci = 0; ci < (uint32_t)POLI_SPLASH_NCOL; ci++)
+        pal[ci] = swap16(POLI_SPLASH_PAL[ci]);
+    for (origin = 0; origin < 240; origin += BOOT_STRIP_H) {
+        cv_begin(240, BOOT_STRIP_H, C_BLACK);
+        for (y = 0; y < BOOT_STRIP_H; y++) {
+            const uint8_t *row = &POLI_SPLASH_IDX[(uint32_t)(origin + y) * (uint32_t)POLI_SPLASH_W];
+            uint16_t *dst = &cv_px[(uint32_t)y * 240u];
+            for (x = 0; x < 240; x++)
+                dst[x] = pal[row[x]];
+        }
+        cv_blit(0, (uint32_t)origin);
+    }
+    BOOT_COUNT(boot_splash_frames);
+}
+
+static int boot_splash_want_skip(void)
+{
+#ifdef POLI_BOOT_TEST
+    extern uint8_t test_skip_now;
+    return boot_skip_req || test_skip_now;
+#else
+    uint32_t rel = 0;
+    if (fm1_in.notes || fm1_in.buttons)
+        return 1;
+    if (fm1_input_edges(&rel) || rel)
+        return 1;
+    return 0;
+#endif
+}
+
+/* Photograph for 2 s, ISR live (the synth plays the sting). Watchdog is fed by platform_poll.
+ * The user's loaded slot is restored before return. A new key or button press ends it early. */
+static void boot_splash_run(void)
+{
+    uint32_t t0, e, rel;
+    uint8_t released = 0;
+    (void)fm1_input_edges(&rel);                  /* presses during the first load screen do not skip the splash */
+    boot_splash_draw();
+    poli_preset_boot_sting();                     /* DARK 65 Rough Reese; loaded slot / last-save unchanged */
+    polivoks_set_output(32768);                   /* sting at full output (preset stores 74); restored after */
+    boot_sting_cut(0);
+    polivoks_midi(0x90, BOOT_STING_NOTE, BOOT_STING_VEL);
+    t0 = fm1_ms;
+    do {
+        e = fm1_ms - t0;
+        if (e > BOOT_SPLASH_MS)
+            e = BOOT_SPLASH_MS;
+        boot_sting_cut(e);
+        if (!released && e >= BOOT_NOTE_OFF_MS) {
+            polivoks_midi(0x80, BOOT_STING_NOTE, 0);
+            released = 1u;
+        }
+        if (boot_splash_want_skip()) {
+            BOOT_FLAG(boot_splash_skipped);
+            if (!released) {
+                polivoks_midi(0x80, BOOT_STING_NOTE, 0);
+                released = 1u;
+            }
+            break;
+        }
+        platform_poll();                          /* watchdog, USB, MASTER; the audio ISR stays unmasked */
+    } while (e < BOOT_SPLASH_MS);
+    if (!released)
+        polivoks_midi(0x80, BOOT_STING_NOTE, 0);
+#ifdef POLI_BOOT_TEST
+    boot_splash_ms = fm1_ms - t0;
+#endif
+    poli_preset_boot_restore();
+}
+
 static void boot_run(void)
 {
     uint32_t rel;
     boot_fade_in();
     boot_voice_play();
-    (void)fm1_input_edges(&rel);                  /* presses and turns during the load screen do nothing */
+    boot_splash_run();                            /* 2 s photograph + sting; IRQ already unmasked */
+    (void)fm1_input_edges(&rel);                  /* presses and turns during the load screen do nothing afterwards */
     for (rel = 0; rel < 7u; rel++)
         (void)fm1_enc_take(rel);
 }

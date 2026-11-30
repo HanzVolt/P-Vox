@@ -52,6 +52,8 @@ typedef struct {
 fm1_crash_t fm1_crash __attribute__((section(".noinit")));
 
 extern const char fm1_fatal_stubs[];
+extern const char fm1_fatal_stubs_ram[];       /* v1.3m: the RAM copy (fm1_vec.S, .c1_text), 10 B a stub */
+#define FM1_STUB_RAM_STRIDE 10u
 static void fm1_fault(const fm1_crash_t *c);   /* application: report, then reset */
 
 static void fm1_irq_init(void)
@@ -75,6 +77,24 @@ static void fm1_irq_init(void)
     FM1_ETM_CON |= 1u;                                      /* branch trace for the report */
 }
 
+/* v1.3m (c2guard): once .ram_text / .c1_text are in RAM (fm1_cstart, right after the copy, before the top of RAM is
+ * locked and before core 1 starts): every vector still on a flash stub goes to its RAM stub */
+static void fm1_irq_vec_ram(void)
+{
+    uint32_t i;
+    for (i = 0; i < 128u; i++)
+        if (FM1_VEC[i] == (uint32_t)(uintptr_t)(fm1_fatal_stubs + 6u * i))
+            FM1_VEC[i] = (uint32_t)(uintptr_t)(fm1_fatal_stubs_ram + FM1_STUB_RAM_STRIDE * i);
+}
+/* the vector number from the frame's stub return address (flash stubs before the switch, RAM stubs after) */
+static uint32_t fm1_vec_of(uint32_t ret)
+{
+    uint32_t r0 = (uint32_t)(uintptr_t)fm1_fatal_stubs_ram;
+    if (ret > r0 && ret <= r0 + FM1_STUB_RAM_STRIDE * 128u)
+        return (ret - r0) / FM1_STUB_RAM_STRIDE - 1u;
+    return (ret - (uint32_t)(uintptr_t)fm1_fatal_stubs) / 6u - 1u;
+}
+
 static void fm1_irq_attach(uint32_t n, void (*h)(void), uint32_t prio)   /* IRQs off */
 {
     uint32_t sh = (n & 7u) * 4u;
@@ -90,20 +110,43 @@ static void fm1_irq_enable_all(void)
     fm1_irq_on();
 }
 
-/* called from fm1_fatal_common (fm1_vec.S) with the saved frame:
- * f[0..15] r0..r15, f[16] reti, f[17] rete, f[18] retx, f[19] stub+6,
+/* called from fm1_fatal_common (fm1_vec.S, flash stubs: early boot) or through fm1_fault_ram (fm1_cpu1.h, RAM
+ * stubs: from fm1_irq_vec_ram on) with the saved frame:
+ * f[0..15] r0..r15, f[16] reti, f[17] rete, f[18] retx, f[19] stub return,
  * f[20] psr, f[21] icfg, f[22] usp, f[23] ssp, f[24] sp, f[25] interrupted rets */
+/* v1.3i-fix (c2off): a fault on the SECOND core also lands in the one vector table. v1.3m (c2guard): it is told
+ * apart in RAM now (fm1_fault_ram, by its stack), recorded there and parked there, so core 1 runs no flash code even
+ * while core 0 has the flash switched off. Its record: */
+extern uint32_t _c1_ustack[];                   /* fm1_cpu1.S: 2816 B user + 256 B exception stack */
+#define FM1_C1_STACKS_END ((uint32_t)(uintptr_t)_c1_ustack + 3072u)
+#define FM1_C1_STACKS_BYTES 3072u
+/* v1.3m: the FIRST fault only (n counts them all). pc = reti, rets = the rets register at the fault, vec = the stub's
+ * vector, dbg = DBG_MSG (shared), emu = core 1's own EMU_MSG (0x1EEF2D4; v1.3i read core 0's), sp = the handler's,
+ * psr, rete, retx; etm = core 1's ETM_PC0..3 (its last branches); up_ms = ms since power-on; fl = a flash erase /
+ * write was in progress (1) or not (0); fl_ago = ms from the last finished one to the fault (0xFFFFFFFF none yet);
+ * job = the job number core 0 had handed it. hpc / hstate: a hang (no fault): core 1's PCRS and mailbox state when
+ * core 0 held it. Filled by core 1 (fault) or core 0 (hang), read by core 0 for the screen. */
+typedef struct {
+    volatile uint32_t n, vec, pc, rets, dbg, emu, sp, psr, rete, retx;
+    volatile uint32_t etm[4];
+    volatile uint32_t up_ms, fl, fl_ago, job, hpc, hstate, held;
+} fm1_c1_crash_t;
+fm1_c1_crash_t fm1_c1_crash;
+void fm1_fault_c(uint32_t *f);
+/* v1.3m: core 0's way from the RAM handler to this (flash) report: a pointer in RAM (.data), an indirect call */
+void (*volatile fm1_fault_xip)(uint32_t *) = fm1_fault_c;
 void fm1_fault_c(uint32_t *f)
 {
     static volatile uint32_t in_fault;
-    uint32_t i, count = fm1_crash.magic == FM1_CRASH_MAGIC ? fm1_crash.count : 0;
-    uint32_t early = fm1_crash.magic == FM1_CRASH_MAGIC ? fm1_crash.early : 0;
+    uint32_t i, count, early;
+    count = fm1_crash.magic == FM1_CRASH_MAGIC ? fm1_crash.count : 0;
+    early = fm1_crash.magic == FM1_CRASH_MAGIC ? fm1_crash.early : 0;
     fm1_irq_off();
     if (in_fault++)                           /* fault while reporting: reset at once */
         *(volatile uint32_t *)0x10000u |= 1u << 4;
     fm1_crash.magic = FM1_CRASH_MAGIC;
     fm1_crash.count = count + 1u;
-    fm1_crash.vec = (f[19] - (uint32_t)(uintptr_t)fm1_fatal_stubs) / 6u - 1u;
+    fm1_crash.vec = fm1_vec_of(f[19]);
     fm1_crash.pc = f[16];
     fm1_crash.rets = f[25];
     fm1_crash.emu = FM1_EMU_MSG;

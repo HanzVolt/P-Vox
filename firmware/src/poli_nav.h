@@ -41,6 +41,8 @@ enum {
     SLOT_LFO_RATE, SLOT_LFO_SHAPE,
     SLOT_TUNE, SLOT_LEVEL, SLOT_GLIDE_RATE, SLOT_DUO,
     SLOT_LFO_RST, SLOT_LFO_SYNC, SLOT_VEL,   /* preset extras (record bytes 49..51), not in the 31-knob block */
+    SLOT_SUB,                                /* v1.3f: SUB level, preset extra (record byte 52) */
+    SLOT_PENV_AMT, SLOT_PENV_DEC,            /* v1.3h: PITCH ENV amount / decay, preset extras (bytes 53, 54) */
     SLOT_COUNT
 };
 
@@ -62,6 +64,7 @@ enum {
     MSG_ARP, MSG_SEQ, MSG_PLAY, MSG_REC, MSG_SAVE, MSG_PRESETS,
     MSG_STOP, MSG_NO_C2, MSG_NEW_BEAT, MSG_NEED_PLAY, MSG_BREAK, MSG_BUILD, MSG_DROP, MSG_ARP_HOLD, MSG_ARP_FREE, MSG_LOCKED, MSG_GENERATED, MSG_RESTORE, MSG_LOCK_ON, MSG_LOCK_OFF      /* Core2-FxSeq: transport stopped; an effect needs the second core, which is not running */
 };
+enum { MSG_USR_LOADED = MSG_LOCK_OFF + 20, MSG_USR_PLAY, MSG_USR_CLEARED, MSG_USR_FAILED };   /* v1.3k drum swap */
 #if POLI_PADREC
 enum { MSG_PAD_SAVED = MSG_LOCK_OFF + 1, MSG_PAD_EMPTY, MSG_PAD_UNDO, MSG_PAD_CLEARED, MSG_PAD_FAILED };
 #endif
@@ -114,10 +117,14 @@ void poli_nav_patch_set(const uint8_t k[31], uint8_t sw);
 int poli_nav_patch_max(int i);
 /* preset extras, record bytes 49..51 (0 in every older record): LFO restart 0/1, LFO sync 0..9, velocity 0..127.
    poli_nav_patch_set resets them to 0 (OFF / FREE / 0); poli_nav_patch_set_x then applies stored ones. */
-enum { NAV_NX = 3 };
+/* v1.3f: + SUB level 0..127 in record byte 52 (0 = off in every older record). */
+/* v1.3h: + PITCH ENV amount in byte 53 (signed semitones -24..+24 as a two's-complement byte, 0 = off)
+   and decay in byte 54 (knob 0..127 = 5..2000 ms). Both 0 in every older record: off. */
+enum { NAV_NX = 6 };
 void poli_nav_patch_get_x(uint8_t x[NAV_NX]);
 void poli_nav_patch_set_x(const uint8_t x[NAV_NX]);
 int poli_nav_patch_max_x(int i);
+uint8_t poli_nav_patch_clean_x(int i, uint8_t b);   /* b if it is a value extra i can hold, else 0 */
 /* MIDI clock sync (state for tests and the screen) */
 int poli_nav_sync_valid(void);            /* 1: a tempo has been measured (held after the clock stops) */
 uint32_t poli_nav_sync_q8(void);          /* smoothed 24-clock span, ms x 256 */

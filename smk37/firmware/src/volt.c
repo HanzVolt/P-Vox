@@ -41,8 +41,14 @@ static void app_idle(void);
 static void smk_fader_ms_tick(void);
 #define SMK_CUT_MS_TICK() smk_fader_ms_tick()
 #endif
+void polivoks_cut_ms_tick(void);
+#define APP_CUT_GLIDE_TICK() polivoks_cut_ms_tick()   /* v1.3m: platform.c TIMER5, once a real ms */
 void xf_core2_boot(void);
 #define APP_CORE2_BOOT xf_core2_boot            /* platform.c fm1_cstart: before the audio (poli_c2fx.c) */
+#ifndef DINGHY_HOST
+static void pv_usr_sysex(const unsigned char *p, unsigned int n);
+#define APP_SYSEX pv_usr_sysex                  /* v1.3k drum swap: the flash page's frames F0 7D 'P' 'V' 'D' ... F7 */
+#endif
 #include "platform.c"
 
 static volatile uint32_t hook_tag;
@@ -51,6 +57,34 @@ static volatile uint32_t hook_tag;
 #include "poli_fcore.c"
 #include "polivoks_limited.c"
 #include "poli_nav.c"
+/* v1.3k drum swap (poli_drum_usr.inc): the 8 user drum sounds live in the store's 8 slots (store.h SLOTS_AT, 16 KiB
+ * each; no other P-Vox code uses them). FM-1 0x97000..0xB6FFF, Elite 0xC2000..0xE1FFF. Reads go through st_read (the
+ * RAM flash driver, as the preset store's), erases and writes only inside that window. */
+_Static_assert(XF_USR_N * XF_USR_ROOM == NSLOT * SLOT_SECT * 0x1000u, "drum swap: one user sound per store slot");
+#ifndef DINGHY_HOST
+#define PV_USR_HI (SLOTS_AT + NSLOT * SLOT_SECT * 0x1000u)
+static int pv_usr_read(uint32_t off, void *p, uint32_t n) { return flash_ok && FL_IN(off, n, SLOTS_AT, PV_USR_HI) ? st_read(off, p, n) : -1; }
+static int pv_usr_erase(uint32_t off)
+{
+    uint32_t took;
+    if (!flash_ok || !FL_IN(off, 0x1000u, SLOTS_AT, PV_USR_HI) || (off & 0xFFFu)) return -8;
+    fm1_wdt_feed();                             /* (~50 ms an erase) */
+    return fl_erase4k(off, &took);
+}
+static int pv_usr_write(uint32_t off, const void *p, uint32_t n)
+{
+    if (!flash_ok || !FL_IN(off, n, SLOTS_AT, PV_USR_HI)) return -8;
+    return fl_write(off, (const uint8_t *)p, n);
+}
+static void pv_usr_send(const uint8_t *p, uint32_t n) { (void)ota_wire_send(p, n); }
+static const xf_usr_io_t pv_usr_io = { SLOTS_AT, pv_usr_read, pv_usr_erase, pv_usr_write, pv_usr_send };
+static void pv_usr_sysex(const unsigned char *p, unsigned int n) { xtra_usr_sysex(p, n); }
+#endif
+static void pv_usr_poll(void)                   /* the message box after a load / play / erase from the page */
+{
+    int k, e = xtra_usr_event(&k);
+    if (e) poli_nav_reserved(e == 1 ? MSG_USR_LOADED : e == 2 ? MSG_USR_PLAY : e == 3 ? MSG_USR_CLEARED : MSG_USR_FAILED);
+}
 #include "poli_smk.h"
 #ifndef DINGHY_HOST
 #include "fm1_cpu1.h"                           /* the second core (FORM 1.3's HAL, after X0X and Melodee) */
@@ -127,9 +161,19 @@ static void pv_mute_on(void)
 }
 static void pv_mute_off(void) { out_mute_req = 0u; }
 #endif
+/* v1.3h SEQ + DRUM memory: blobs 1 and 2 (FM-1 0xF5000 / 0xF6000; Elite BLOBS_AT + 1 / + 2 sectors), written in
+ * turn; no other P-Vox code uses them. A load needs the store magic, the exact 196-byte length, the CRC, then the
+ * image's own "PVSQ" v1 and in-range fields (poli_preset.c, poli_xtra.c). */
+#define PV_SEQSTORE 1
+#define PV_SEQ_BLOB_A 1u
+#define PV_SEQ_BLOB_B 2u
+_Static_assert(PV_SEQ_BLOB_B < NBLOB && PV_SEQ_BLOB_A != 0u && PV_SEQ_BLOB_B < PV_BLOB_BACKUP && PV_SEQ_BLOB_A != PV_SEQ_BLOB_B,
+               "SEQ blobs are their own sectors (0 = PAD REC, 5..7 = presets)");
+static int pv_seq_load(int ab, void *p, uint32_t n) { return blob_load(ab ? PV_SEQ_BLOB_B : PV_SEQ_BLOB_A, p, n); }
+static int pv_seq_save(int ab, const void *p, uint32_t n) { fm1_wdt_feed(); return blob_save(ab ? PV_SEQ_BLOB_B : PV_SEQ_BLOB_A, p, n); }
 #include "poli_preset.c"
 #include "poli_ui.c"
-/* The load screen (poli_boot.c): ПОЛИВОКС + the HV logo fade in, the voice, then the synth page. Device only:
+/* The load screen (poli_boot.c): ПОЛИВОКС + the HV logo fade in, the voice, then the 2 s P-VOX panel splash and sting, then the synth page. Device only:
  * the host model (tests/host.c) has no masked-IRQ audio path; host/test_boot.c checks it with a model.
  * The HV logo is (C) Hans Volt, all rights reserved, NOT GPL (ATTRIBUTION.txt). 0: build without it. */
 #ifndef POLI_BOOT_SCREEN
@@ -334,6 +378,9 @@ static void app_main(void)
     poli_nav_init();
     poli_smk_init();
     poli_preset_init(fm1_ms);   /* boots into the last used slot (factory first boot: 01 Init) */
+#ifndef DINGHY_HOST
+    xtra_usr_attach(&pv_usr_io);   /* v1.3k drum swap: the user drum sounds loaded from the flash page, if any */
+#endif
 #if BOARD_SMK37
     pv_padrec_boot();           /* Elite pad-record library, unused blob 0; missing data stays empty */
 #endif
@@ -361,6 +408,7 @@ static void app_main(void)
         polivoks_panel(xtra_keys(fm1_in.notes, polivoks_kb_oct(), fm1_ms), 0, 0, 0, 0, 0, 0, 0, 0, 0);
 #endif
         xtra_tick(fm1_ms);
+        pv_usr_poll();
         xf_service();
         poli_nav_view(&view);
         light_section(&view);

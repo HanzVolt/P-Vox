@@ -48,13 +48,18 @@ enum { PV_ST_A = 0, PV_ST_B = 1, PV_ST_BACKUP = 2, PV_ST_SETTINGS = 3 };
 
 typedef struct { uint8_t name[PV_NAME]; uint8_t sw; uint8_t k[31]; } pv_fact_t;
 #include "poli_presets_factory.inc"
+/* v1.3f: the DARK bass presets (tools/gen_poli_dark.py), slots 64..73, read-only; records built at init. */
+typedef struct { uint8_t name[PV_NAME]; uint8_t sw; uint8_t k[31]; uint8_t x[6]; } pv_dark_t;   /* v1.3h: + PITCH ENV amount, decay */
+#include "poli_presets_dark.inc"
 _Static_assert(PV_NFACT == PV_NSLOT, "63 factory presets");
 
 /* record, 64 B: state, layout, law, nknob, name[12], sw, sw2, k[31], x[3], reserved[8], crc32 (LE) of 0..59.
    x[3] (bytes 49..51, LFOTail-Sync-Vel): LFO restart 0/1, LFO sync 0..9, velocity 0..127. Older builds wrote
    0 there (reserved, zero-filled, inside the CRC), so their records load as OFF / FREE / 0 with no format
    change: same layout byte, same nknob 31, same law. An unknown x value loads as its default. Older
-   builds read these records normally and ignore x; a save on an older build writes x back to 0. */
+   builds read these records normally and ignore x; a save on an older build writes x back to 0.
+   v1.3f: byte 52 = SUB 0..127. v1.3h: byte 53 = PITCH ENV amount (signed semitones -24..+24), byte 54 = its
+   decay 0..127; reserved is now bytes 55..59. */
 typedef struct { uint8_t b[PV_REC]; } pv_rec_t;
 typedef struct {
     uint32_t magic;
@@ -90,7 +95,26 @@ static int pv_store_load(int which, void *p, uint32_t n) { (void)which; (void)p;
 static int pv_store_save(int which, const void *p, uint32_t n) { (void)which; (void)p; (void)n; return -1; }
 #endif
 
+/* v1.3h SEQ + DRUM memory: the board (volt.c) defines PV_SEQSTORE and its own sector; without it (host harnesses)
+ * the image stays in RAM and every save "fails" once per change, as with PV_STORE. */
+#ifndef PV_SEQSTORE
+static int pv_seq_load(int ab, void *p, uint32_t n) { (void)ab; (void)p; (void)n; return -1; }
+static int pv_seq_save(int ab, const void *p, uint32_t n) { (void)ab; (void)p; (void)n; return -1; }
+#endif
+/* Two sectors, A and B, written in turn; each holds a 4-byte count and the image. A cut write (power off during the
+ * ~50 ms) leaves that sector invalid (its header goes last) and the other one, one change older, is loaded. */
+enum { PV_SQ_REC = 4 + XT_SQ_BLOB };
+static uint8_t pv_sq_rec[PV_SQ_REC];
+static uint32_t pv_sq_count;
+static int pv_sq_next;                           /* the sector the next write goes to (0 A, 1 B) */
+#define PV_SQ_POLL_MS 100u                      /* how often the image is compared (main loop: a 192-byte export and compare; not timed on hardware) */
+static uint8_t pv_sq_stored[XT_SQ_BLOB], pv_sq_seen[XT_SQ_BLOB], pv_sq_now[XT_SQ_BLOB];
+static uint32_t pv_sq_ms, pv_sq_poll_ms, pv_sq_writes;
+static uint8_t pv_sq_pend;
+static int pv_sq_booted;                         /* 1: a stored image was restored at boot; -1: none or rejected */
+
 static pv_bank_t pv_bank, pv_tmp;
+static pv_rec_t pv_dark[PV_NDARK];      /* v1.3f: DARK slots 64..73 (RAM copy of the ROM table, never stored) */
 static int pv_newest = -1;              /* PV_ST_A / PV_ST_B holding pv_bank.seq, -1 none */
 static int pv_mode, pv_cur, pv_target, pv_cmp, pv_cursor, pv_action, pv_msg;
 static uint32_t pv_msg_gen, pv_turn_ms, pv_load_ms;
@@ -129,7 +153,7 @@ static void pv_rec_make_x(pv_rec_t *r, const uint8_t name[PV_NAME], uint8_t sw, 
         int m = poli_nav_patch_max(i);
         r->b[18 + i] = k[i] > m ? (uint8_t)m : k[i];
     }
-    for (i = 0; i < NAV_NX; i++) r->b[49 + i] = xs[i] > poli_nav_patch_max_x(i) ? 0u : xs[i];
+    for (i = 0; i < NAV_NX; i++) r->b[49 + i] = poli_nav_patch_clean_x(i, xs[i]);
     c = pv_crc32(r->b, 60u);
     r->b[60] = (uint8_t)c; r->b[61] = (uint8_t)(c >> 8); r->b[62] = (uint8_t)(c >> 16); r->b[63] = (uint8_t)(c >> 24);
 }
@@ -241,6 +265,19 @@ static void pv_factory_rec(int i, pv_rec_t *r)
     pv_rec_make(r, PV_FACTORY[i].name, PV_FACTORY[i].sw, PV_FACTORY[i].k);   /* factory: OFF / FREE / 0 */
 }
 
+/* v1.3f: slot 0..62 = the bank, 63..72 = DARK (read-only). */
+static const pv_rec_t *pv_rec_at(int slot)
+{
+    if (slot >= PV_NSLOT && slot < PV_NTOTAL) return &pv_dark[slot - PV_NSLOT];
+    return &pv_bank.rec[slot < 0 || slot >= PV_NSLOT ? 0 : slot];
+}
+static void pv_dark_init(void)
+{
+    int i;
+    _Static_assert(NAV_NX == 6, "DARK records carry 6 extras");
+    for (i = 0; i < PV_NDARK; i++) pv_rec_make_x(&pv_dark[i], PV_DARK[i].name, PV_DARK[i].sw, PV_DARK[i].k, PV_DARK[i].x);
+}
+
 static void pv_bank_factory(pv_bank_t *b)
 {
     int i;
@@ -341,7 +378,7 @@ static void pv_set(const uint8_t k[31], uint8_t sw, const uint8_t *x)
 
 static void pv_apply(int slot)
 {
-    const pv_rec_t *r = &pv_bank.rec[slot];
+    const pv_rec_t *r = pv_rec_at(slot);
     pv_set(&r->b[18], r->b[16], &r->b[49]);
 }
 
@@ -364,6 +401,7 @@ void poli_preset_init(uint32_t now_ms)
     pv_newest = -1;
     memset(&pv_bank, 0, sizeof pv_bank);
     pv_bank_factory(&pv_bank);
+    pv_dark_init();
     okA = pv_store_load(PV_ST_A, &pv_tmp, sizeof pv_tmp) == 0 && pv_bank_valid(&pv_tmp, PV_BANK_MAGIC);
     if (okA) seqA = pv_tmp.seq;
     if (okA) { expand = pv_tmp.nrec < PV_NSLOT; pv_bank_take(&pv_tmp); pv_bank.seq = seqA; pv_newest = PV_ST_A; }
@@ -392,7 +430,7 @@ void poli_preset_init(uint32_t now_ms)
     pv_pat_stored = pv_pat_seen = 0;
     poli_nav_set_midi_ch(1);
     poli_nav_set_key_track(62);
-    if (pv_store_load(PV_ST_SETTINGS, &s, sizeof s) == 0 && s.ver == 1u && s.last < PV_NSLOT) {
+    if (pv_store_load(PV_ST_SETTINGS, &s, sizeof s) == 0 && s.ver == 1u && s.last < PV_NTOTAL) {
         uint8_t ch = 1;
         int kt;
         pv_cur = s.last;
@@ -408,8 +446,35 @@ void poli_preset_init(uint32_t now_ms)
         xtra_pattern_restore(s.rsv[1], s.rsv[2]);   /* Drums12: the drum PATTERN back (unknown: pattern 1) */
         pv_pat_stored = pv_pat_seen = (uint8_t)xtra_pattern();
     }
-    poli_nav_patch_set(&pv_bank.rec[pv_cur].b[18], pv_bank.rec[pv_cur].b[16]);
-    poli_nav_patch_set_x(&pv_bank.rec[pv_cur].b[49]);   /* the boot voice is the slot (factory
+    /* v1.3h: the last sequence and USER drum pattern (after the PATTERN knob, so a stored BPM wins over a pack's) */
+    pv_sq_booted = -1;
+    pv_sq_count = 0;
+    pv_sq_next = 0;
+    {
+        int ab, best = -1;
+        uint32_t cnt[2];
+        for (ab = 0; ab < 2; ab++) {
+            if (pv_seq_load(ab, pv_sq_rec, sizeof pv_sq_rec) != 0) continue;
+            cnt[ab] = (uint32_t)pv_sq_rec[0] | (uint32_t)pv_sq_rec[1] << 8 | (uint32_t)pv_sq_rec[2] << 16 | (uint32_t)pv_sq_rec[3] << 24;
+            if (best < 0 || (int32_t)(cnt[ab] - cnt[best]) > 0) best = ab;
+        }
+        for (ab = 0; ab < 2 && best >= 0; ab++) {   /* the newer sector first; the older one if the newer is rejected */
+            int w = ab == 0 ? best : 1 - best;
+            if (pv_seq_load(w, pv_sq_rec, sizeof pv_sq_rec) != 0) continue;
+            if (xtra_seqdrum_import(pv_sq_rec + 4, XT_SQ_BLOB) == 0) {
+                pv_sq_booted = 1;
+                pv_sq_count = (uint32_t)pv_sq_rec[0] | (uint32_t)pv_sq_rec[1] << 8 | (uint32_t)pv_sq_rec[2] << 16 | (uint32_t)pv_sq_rec[3] << 24;
+                pv_sq_next = 1 - w;
+                break;
+            }
+        }
+    }
+    (void)xtra_seqdrum_export(pv_sq_stored, sizeof pv_sq_stored);   /* what is in flash now (or the defaults) */
+    memcpy(pv_sq_seen, pv_sq_stored, sizeof pv_sq_seen);
+    pv_sq_pend = 0;
+    pv_sq_ms = pv_sq_poll_ms = now_ms;
+    poli_nav_patch_set(&pv_rec_at(pv_cur)->b[18], pv_rec_at(pv_cur)->b[16]);
+    poli_nav_patch_set_x(&pv_rec_at(pv_cur)->b[49]);   /* the boot voice is the slot (factory
                                   first boot: 01 Init); nothing sounds yet, so no mute */
     pv_last_pending = 0;
     pv_load_ms = now_ms;
@@ -418,7 +483,8 @@ void poli_preset_init(uint32_t now_ms)
 
 int poli_preset_mode(void) { return pv_mode; }
 
-static int pv_wrap(int v) { v %= PV_NSLOT; return v < 0 ? v + PV_NSLOT : v; }
+/* v1.3f: the bar walks all 73 (63 + DARK); the save screen only the 63 writable slots */
+static int pv_wrap(int v) { int n = pv_mode == PV_MODE_SAVE ? PV_NSLOT : PV_NTOTAL; v %= n; return v < 0 ? v + n : v; }
 
 void poli_preset_turn(int steps, uint32_t now_ms)
 {
@@ -476,6 +542,7 @@ static void pv_do(uint32_t now_ms)
         uint8_t k[31], sw, x[NAV_NX];
         poli_nav_patch_get(k, &sw);
         poli_nav_patch_get_x(x);
+        if (pv_target < 0 || pv_target >= PV_NSLOT) pv_target = PV_NSLOT - 1;   /* v1.3f: never a DARK slot */
         pv_rec_make_x(&pv_bank.rec[pv_target], pv_name, sw, k, x);
         pv_cur = pv_target;
         rc = pv_bank_store();
@@ -518,7 +585,8 @@ void poli_preset_save_btn(uint32_t now_ms)
 {
     if (pv_mode == PV_MODE_SAVE) { pv_do(now_ms); return; }
     if (pv_mode != PV_MODE_BAR) pv_target = pv_cur;
-    memcpy(pv_name, &pv_bank.rec[pv_cur].b[4], PV_NAME);
+    if (pv_target >= PV_NSLOT) pv_target = PV_NSLOT - 1;   /* v1.3f: DARK is read-only; PRESETS picks 1..63 */
+    memcpy(pv_name, &pv_rec_at(pv_cur)->b[4], PV_NAME);
     pv_mode = PV_MODE_SAVE;
     pv_cmp = 0;
     pv_cursor = 0;
@@ -585,6 +653,38 @@ void poli_preset_tick(uint32_t now_ms)
             pv_last_pending = 1u;
         } else pv_pat_seen = pat;
     }
+    /* v1.3h SEQ + DRUM memory: looked at every 100 ms; written 3 s after the last change, only with the transport
+     * stopped, step record off, no preset screen and nothing sounding (the ~50 ms erase is then not heard).
+     * One try per settled change, also when the write fails (no erase loop). */
+    if (now_ms - pv_sq_poll_ms >= PV_SQ_POLL_MS) {
+        pv_sq_poll_ms = now_ms;
+        (void)xtra_seqdrum_export(pv_sq_now, sizeof pv_sq_now);
+        if (memcmp(pv_sq_now, pv_sq_stored, sizeof pv_sq_now) == 0) pv_sq_pend = 0;
+        else {
+            if (memcmp(pv_sq_now, pv_sq_seen, sizeof pv_sq_now) != 0) {
+                memcpy(pv_sq_seen, pv_sq_now, sizeof pv_sq_seen);
+                pv_sq_ms = now_ms;
+            }
+            pv_sq_pend = 1u;
+        }
+        if (xtra_running() || xtra_rec()) pv_sq_ms = now_ms;          /* the 3 s count from the STOP / REC off */
+        if (pv_sq_pend && now_ms - pv_sq_ms >= PV_LAST_MS && pv_mode == PV_MODE_NONE) {
+            int32_t ega;
+            polivoks_read(0, 0, 0, 0, 0, 0, 0, 0, &ega, 0);
+            if (!poli_gate && ega == 0) {
+                pv_sq_writes++;
+                pv_sq_count++;
+                pv_sq_rec[0] = (uint8_t)pv_sq_count; pv_sq_rec[1] = (uint8_t)(pv_sq_count >> 8);
+                pv_sq_rec[2] = (uint8_t)(pv_sq_count >> 16); pv_sq_rec[3] = (uint8_t)(pv_sq_count >> 24);
+                memcpy(pv_sq_rec + 4, pv_sq_now, XT_SQ_BLOB);
+                if (pv_seq_save(pv_sq_next, pv_sq_rec, sizeof pv_sq_rec) == 0)
+                    pv_sq_next = 1 - pv_sq_next;   /* a failed write tries the same sector at the next change */
+                memcpy(pv_sq_stored, pv_sq_now, sizeof pv_sq_stored);
+                pv_sq_pend = 0;
+                return;                          /* one flash write per tick at most */
+            }
+        }
+    }
     if (pv_last_pending && now_ms - pv_load_ms >= PV_LAST_MS &&
         !(xtra_running() && (uint8_t)xtra_pattern() != pv_pat_stored)) {   /* (never over playing drums) */
         int32_t ega;
@@ -598,10 +698,10 @@ static int pv_dirty(void)
 {
     uint8_t k[31], sw, x[NAV_NX], rx[NAV_NX];
     int i;
-    const pv_rec_t *r = &pv_bank.rec[pv_cur];
+    const pv_rec_t *r = pv_rec_at(pv_cur);
     if (pv_cmp) { memcpy(k, pv_edit_k, sizeof k); sw = pv_edit_sw; memcpy(x, pv_edit_x, sizeof x); }
     else { poli_nav_patch_get(k, &sw); poli_nav_patch_get_x(x); }
-    for (i = 0; i < NAV_NX; i++) rx[i] = r->b[49 + i] > poli_nav_patch_max_x(i) ? 0u : r->b[49 + i];
+    for (i = 0; i < NAV_NX; i++) rx[i] = poli_nav_patch_clean_x(i, r->b[49 + i]);
     return memcmp(k, &r->b[18], sizeof k) != 0 || (uint8_t)(sw & 0xBFu) != r->b[16] || memcmp(x, rx, sizeof x) != 0;
 }
 
@@ -616,8 +716,8 @@ void poli_preset_view(poli_preset_view_t *v)
     v->cursor = pv_cursor;
     v->action = pv_action;
     v->msg = pv_msg_gen == poli_nav_generation() ? pv_msg : PV_MSG_NONE;
-    memcpy(v->cur_name, &pv_bank.rec[pv_cur].b[4], PV_NAME);
-    memcpy(v->target_name, &pv_bank.rec[pv_target].b[4], PV_NAME);
+    memcpy(v->cur_name, &pv_rec_at(pv_cur)->b[4], PV_NAME);
+    memcpy(v->target_name, &pv_rec_at(pv_target)->b[4], PV_NAME);
     memcpy(v->edit_name, pv_name, PV_NAME);
 }
 
@@ -632,4 +732,26 @@ void poli_preset_name_utf8(const uint8_t code[PV_NAME], char *out, int trim)
         else { *o++ = (char)(0xC0u | (cp >> 6)); *o++ = (char)(0x80u | (cp & 0x3Fu)); }
     }
     *o = 0;
+}
+
+/* v1.3j: temporary DARK sting for the post-boot splash. Does not touch pv_cur, pv_last_pending,
+ * the sequence/drum save, or nav_edits (poli_nav_patch_set keeps the edit flags). */
+static uint8_t pv_boot_k[31], pv_boot_x[NAV_NX], pv_boot_sw, pv_boot_hold;
+
+void poli_preset_boot_sting(void)
+{
+    if (!pv_boot_hold) {
+        poli_nav_patch_get(pv_boot_k, &pv_boot_sw);
+        poli_nav_patch_get_x(pv_boot_x);
+        pv_boot_hold = 1u;
+    }
+    pv_apply(PV_BOOT_STING_SLOT);
+}
+
+void poli_preset_boot_restore(void)
+{
+    if (!pv_boot_hold)
+        return;
+    pv_set(pv_boot_k, pv_boot_sw, pv_boot_x);
+    pv_boot_hold = 0;
 }

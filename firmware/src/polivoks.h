@@ -87,6 +87,23 @@ void polivoks_set_output(int32_t level);
 void polivoks_set_bass_support(uint8_t on);
 uint8_t polivoks_bass_support(void);
 int32_t polivoks_bass_gain(void);             /* 0 wet .. 32768 supported */
+/* v1.3f SUB (Hans, 29 Nov 2026): a sine one octave below generator I (follows its note, footage, tune,
+ * transpose, pitch bend, glide and LFO vibrato; not its FM). Added after the filter and bass support, before
+ * the amp VCA, so the weight stays when the filter closes and the amp envelope ends it (no click on release).
+ * Below 20 Hz it plays at generator I's own octave instead. level 0..POLI_SUB_MAX; 0 = off, the voice is
+ * bit-identical to v1.3e. */
+#define POLI_SUB_MAX 14000
+void polivoks_set_sub(int32_t level);
+/* v1.3h PITCH ENV (not an original Polivoks control; optional, like Bass Support). AMOUNT in semitones,
+ * -POLI_PENV_MAX..+POLI_PENV_MAX (0 = off, bit-identical voice). DECAY knob 0..127 = 5 ms .. 2000 ms,
+ * T = 5 * 400^(p/127) ms to fall to 5 % of the start offset. Instant attack and a retrigger at each new
+ * note (gate off -> on). Applied to generator I, generator II and the SUB (which follows generator I). */
+#define POLI_PENV_MAX 24
+void polivoks_set_penv_amt(int32_t semitones);
+void polivoks_set_penv_dec(int32_t knob);
+int32_t polivoks_penv_amt(void);
+int32_t polivoks_penv_level(void);           /* Q30, 1<<30 at a new note, 0 when finished */
+int32_t polivoks_sub(void);
 void polivoks_set_kb_oct(int oct);            /* -3..+2, keybed only */
 int polivoks_kb_oct(void);
 /* ВКЛ. key-imitation. On: the last note stays gated after key-off.
@@ -114,6 +131,10 @@ extern volatile uint8_t poli_rep_a;
 extern volatile uint8_t poli_glide;
 extern volatile uint8_t poli_lfo_shape;
 extern int32_t poli_cut;
+void polivoks_cut_set(int32_t v, int snap);   /* v1.3m: panel / CC cutoff: glide (~23 ms) or snap (preset load) */
+void polivoks_cut_glide_stop(void);
+int polivoks_cut_gliding(void);
+void polivoks_cut_ms_tick(void);              /* once a real ms (1 kHz timer) */
 extern int32_t poli_res;
 extern int32_t poli_drv;
 #endif

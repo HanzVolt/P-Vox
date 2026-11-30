@@ -13,7 +13,7 @@ xf_smp_ring_t xf_smp_ring[XF_DV] __attribute__((section(".pool")));
 #else
 xf_smp_ring_t xf_smp_ring[XF_DV];
 #endif
-xf_smp_info_t xf_smp_info[XF_SMP_N] PV_FEAT_BSS;
+xf_smp_info_t xf_smp_info[XF_SMP_ALL] PV_FEAT_BSS;
 volatile uint32_t xf_smp_flash_hold PV_FEAT_BSS;
 volatile uint32_t xf_smp_underrun PV_FEAT_BSS;
 volatile uint32_t xf_smp_flash_reads PV_FEAT_BSS;
@@ -76,6 +76,8 @@ static uint8_t xf_smp_rd(uint32_t src, uint32_t off)
 }
 #endif
 
+#include "poli_drum_usr.inc"                   /* v1.3k drum swap: the 8 user sounds */
+
 void xf_smp_init(void)
 {
     uint32_t i, j;
@@ -89,7 +91,9 @@ void xf_smp_init(void)
         xf_smp_info[i].is_ch = XF_SMP_CH[i];
         xf_smp_info[i].is_oh = XF_SMP_OH[i];
     }
+    for (i = 0; i < XF_USR_N; i++) xf_usr_info(i);
     for (i = 0; i < 17u; i++) xt_lane_snd[i] = 255u;
+    xf_usr_lanes();                              /* (nothing until a sound was loaded: the lanes stay AUTO) */
     xt_snd_genre = 0;
     xt_dsnd_lane = 0;
     xf_smp_flash_hold = 0;
@@ -114,6 +118,7 @@ void xf_smp_prefetch(void)
         take = r->nbytes - r->filled;
         if (take > room) take = room;
         if (take > 256u) take = 256u;            /* a short burst per slot, then the next voice */
+        if (r->src >= XF_SMP_N) { xf_usr_fill(r, take); continue; }   /* v1.3k: a user sound, one flash read */
         for (k = 0; k < take; k++) {
             uint32_t pos = r->filled;
             r->buf[pos & (XF_SMP_RING - 1u)] = xf_smp_rd(r->src, pos);
@@ -129,7 +134,7 @@ void xf_smp_prepare(uint32_t inst)
     uint32_t si, j, best_j = 0, take, k;
     int32_t best = 0x7FFFFFFF;
     xf_smp_ring_t *r = 0;
-    if (inst < XF_SMP_BASE || inst >= XF_SMP_BASE + XF_SMP_N) return;
+    if (inst < XF_SMP_BASE || inst >= XF_SMP_BASE + XF_SMP_ALL) return;
     si = inst - XF_SMP_BASE;
     for (j = 0; j < XF_DV; j++)
         if (xf_smp_ring[j].inst == (int32_t)inst) { r = &xf_smp_ring[j]; break; }
@@ -144,6 +149,18 @@ void xf_smp_prepare(uint32_t inst)
         }
     r->src = si;
     r->inst = (int32_t)inst;
+    if (si >= XF_SMP_N) {                        /* v1.3k: a user sound (an empty one: nothing to play) */
+        uint32_t k = si - XF_SMP_N;
+        r->nbytes = xf_usr_ok(k) ? xf_usr[k].nbytes : 0u;
+        r->nsamp = xf_usr_ok(k) ? xf_usr[k].nsamp : 0u;
+        r->filled = 0;
+        r->consumed = 0;
+        r->gen++;
+        if (xf_smp_flash_hold) return;
+        /* the first 1 KiB now (128 ms of sound), the rest from the main loop's prefetch, 256 B a pass */
+        xf_usr_fill(r, r->nbytes < 1024u ? r->nbytes : 1024u);
+        return;
+    }
     r->nbytes = PV_SMP_DIR[si].nbytes;
     r->nsamp = PV_SMP_DIR[si].nsamp;
     r->filled = 0;
@@ -167,7 +184,7 @@ int xtra_lane_snd(int lane)
 void xtra_set_lane_snd(int lane, int inst)
 {
     if (lane < 0 || lane > 16) return;
-    if (inst != 255 && (inst < 0 || inst >= (int)(XF_SMP_BASE + XF_SMP_N))) return;
+    if (inst != 255 && (inst < 0 || inst >= (int)(XF_SMP_BASE + XF_SMP_ALL))) return;
     xt_lane_snd[lane] = (uint8_t)inst;
 }
 int xtra_dsnd_lane(void) { return xt_dsnd_lane; }
@@ -228,6 +245,7 @@ static void xt_snd_defaults(int g)
     int l;
     if (g < 0 || g > 4) g = 0;
     for (l = 0; l < 17; l++) xt_lane_snd[l] = XF_SMP_DEF[g][l];
+    xf_usr_lanes();                              /* v1.3k: a loaded user sound keeps its lane */
     xt_snd_genre = (uint8_t)g;
 }
 
@@ -249,6 +267,7 @@ static void xt_snd_randomize(int g)
         pick = c[xt_drndn((int)n)];
         xt_lane_snd[l] = (uint8_t)pick;
     }
+    xf_usr_lanes();                              /* v1.3k: a loaded user sound keeps its lane */
 }
 
 static uint32_t xt_lane_inst(uint32_t l, int f)

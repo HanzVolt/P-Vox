@@ -16,7 +16,11 @@
 #define XF_SMP_BASE 26u
 #define XF_SMP_N    22u
 #define XF_SMP_RING 4096u           /* bytes per voice slot; 6 * 4096 = 24576, in .pool */
-#define XF_SMP_LIST (1u + 26u + XF_SMP_N)  /* AUTO + 26 synth + 22 samples: K2 range */
+/* v1.3k drum swap: 8 user sounds loaded from the flash page (poli_drum_usr.inc), ids 48..55, after the bank */
+#define XF_USR_N    8u
+#define XF_USR_BASE (XF_SMP_BASE + XF_SMP_N)    /* 48 */
+#define XF_SMP_ALL  (XF_SMP_N + XF_USR_N)       /* bank + user: the sample ids core 1 plays */
+#define XF_SMP_LIST (1u + 26u + XF_SMP_ALL)     /* AUTO + 26 synth + 22 samples + 8 user: K2 range */
 
 /* short on-screen names: 26 synth (ids 0..25), then 22 samples (ids 26..47) */
 static const char *const XF_SND_NAME[26 + 22] = {
@@ -53,7 +57,7 @@ typedef struct {
     volatile uint32_t consumed;  /* IMA bytes the decoder has fully used */
     volatile uint32_t nbytes, nsamp, gen;
     volatile int32_t inst;       /* -1 free, else instrument id */
-    uint32_t src;                /* sample index 0..21 (core 0) */
+    uint32_t src;                /* sample index 0..21, user 22..29 (core 0) */
 } xf_smp_ring_t;
 
 typedef struct {
@@ -61,7 +65,7 @@ typedef struct {
 } xf_smp_info_t;
 
 extern xf_smp_ring_t xf_smp_ring[6];
-extern xf_smp_info_t xf_smp_info[22];
+extern xf_smp_info_t xf_smp_info[XF_SMP_ALL];
 extern volatile uint32_t xf_smp_flash_hold;     /* 1 = core 0 must not read the bank (preset / PAD REC save) */
 extern volatile uint32_t xf_smp_underrun;       /* core 1: a decode needed a byte that was not in the ring */
 extern volatile uint32_t xf_smp_flash_reads;    /* core 0 bank reads (tests) */
@@ -74,9 +78,23 @@ void xf_smp_prepare(uint32_t inst);             /* core 0, before a sample hit i
 int xtra_lane_snd(int lane);                    /* 255 = AUTO */
 void xtra_set_lane_snd(int lane, int inst);     /* inst 0..47 or 255 */
 int xtra_dsnd_lane(void);
-int xtra_dsnd_sound(void);                      /* 0 = AUTO, 1..48 = inst+1 */
+int xtra_dsnd_sound(void);                      /* 0 = AUTO, 1..56 = inst+1 */
 void xtra_dsnd_knob(int i, int steps);
-const char *xtra_snd_name(int inst);            /* inst 0..47, or NULL */
+const char *xtra_snd_name(int inst);            /* inst 0..47, or NULL (user sounds: xtra_usr_name) */
+/* v1.3k drum swap (poli_drum_usr.inc). The flash access comes from the app (volt.c); without it there are no user sounds */
+typedef struct {
+    uint32_t at;                                                /* flash offset of user sound 1; sound k at at + k * XF_USR_ROOM */
+    int (*read)(uint32_t off, void *p, uint32_t n);
+    int (*erase)(uint32_t off);                                 /* one 4 KiB sector */
+    int (*write)(uint32_t off, const void *p, uint32_t n);      /* p in RAM */
+    void (*send)(const uint8_t *p, uint32_t n);                 /* a SysEx reply F0 .. F7 */
+} xf_usr_io_t;
+#define XF_USR_ROOM 16384u                      /* 4 sectors a sound, the 64-byte header included: 2.04 s at 16 kHz */
+void xtra_usr_attach(const xf_usr_io_t *io);    /* once at boot: read the 8 sounds, set the lanes they were loaded for */
+void xtra_usr_sysex(const uint8_t *p, uint32_t n);   /* a frame 7D 'P' 'V' 'D' cmd ... (between F0 and F7) */
+const char *xtra_usr_name(int k);               /* user sound k 0..7: its name, or NULL when the slot is empty */
+int xtra_usr_last(void);                        /* the sound of the last event (the message box) */
+int xtra_usr_event(int *k);                     /* 0 none, else 1 loaded, 2 played, 3 cleared, 4 failed (k: the sound); clears it */
 void xf_smp_hold_begin(void);
 void xf_smp_hold_end(void);
 int xtra_snd_in_genre(int g, int lane, int inst);

@@ -87,6 +87,15 @@ extern xf_stat_t xf_st;
 #include "poli_feat.h"
 #include "poli_drum_smp.h"
 void xtra_set_c2(int s, uint32_t late);
+/* v1.3m (c2guard): why core 2 is off, for the screen (poli_c2fx.c fills it once core 2 is held). kind 1 = it faulted
+ * (pc ... from its fault record), 2 = it stopped answering inside a job, 3 = while waiting; 0 = nothing known.
+ * fl: 1 = a flash erase / write was in progress; fl_ago: ms from the last one to the event (0xFFFFFFFF = none yet).
+ * stack: bytes of its 3072-B stacks ever used. restarts: automatic restarts done (PV_C2_RESTART builds) */
+typedef struct {
+    uint32_t kind, pc, rets, sp, vec, dbg, emu, etm[4], n, up_ms, job, fl, fl_ago, stack, bad, restarts;
+} xt_c2_rep_t;
+void xtra_set_c2_report(const xt_c2_rep_t *r);   /* 0 clears */
+const xt_c2_rep_t *xtra_c2_report(void);         /* 0 = none */
 int xtra_fx_wanted(void);
 #if POLI_PADREC
 /* Parity (23 Nov 2026): the Elite's pad-record on the FM-1 (poli_padrec.inc). The 16 white keys are the pads, in
@@ -128,4 +137,10 @@ int xtra_padrec_import(const void *p, uint32_t n);
 #define POLI_DRUMSND 1
 #endif
 enum { XW_DSND = 12 + POLI_PADREC };                  /* v1.3: DRUM SOUND, after PAD REC (v1.3c: 13, the classic arp page 13 is gone) */
+/* v1.3h SEQ + DRUM memory (Hans, 29 Nov 2026): the sequencer's 64 steps (notes / rests), STEPS, BPM, RATE, GATE and
+ * the USER drum pattern (17 lanes, roll, bells, kit, per-hit chance, style) as one 192-byte image ("PVSQ" v1).
+ * Export never fails on a valid buffer; import checks everything and changes nothing if one field is unknown. */
+enum { XT_SQ_BLOB = 192 };
+int xtra_seqdrum_export(void *p, uint32_t n);
+int xtra_seqdrum_import(const void *p, uint32_t n);
 #endif

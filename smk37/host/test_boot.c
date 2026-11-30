@@ -7,6 +7,16 @@
  * exactly as platform.c's ISR.
  *   test_boot OUTDIR [decoded.wav encoder-input.wav]   (the two WAVs: tools/gen_poli_boot.py --wav) */
 #include <stdint.h>
+#ifdef BOARD_SMK37
+int smk_spectrum_host_snap(int16_t *dst, int n)
+{
+    int i;
+    if (!dst || n < 1) return 0;
+    if (n > 128) n = 128;
+    for (i = 0; i < n; i++) dst[i] = 0;
+    return n;
+}
+#endif
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -110,8 +120,12 @@ static void model_advance(uint32_t frames)
 /* platform_poll: the fade calls it once a frame. ASSUMED frame time (4 strips of 240x60 RGB565 at 12 MHz SPI:
    115,200 B = 76.8 ms, plus the RLE decode): FRAME_MS */
 static uint32_t FRAME_MS = 80;
-static uint32_t polls;
-static void platform_poll(void) { polls++; fm1_wdt_feed(); model_advance(FRAME_MS * 441u / 10u); }
+static uint32_t polls, skip_at_ms;
+uint8_t test_skip_now;
+static void platform_poll(void) {
+    polls++; fm1_wdt_feed(); model_advance(FRAME_MS * 441u / 10u);
+    if (skip_at_ms && fm1_ms >= skip_at_ms) test_skip_now = 1;
+}
 static uint32_t edges_taken, encs_taken;
 static uint32_t fm1_input_edges(uint32_t *rel) { *rel = 0; edges_taken++; return 0; }
 static int32_t fm1_enc_take(uint32_t e) { (void)e; encs_taken++; return 0; }
@@ -189,9 +203,11 @@ static int32_t *voice_stream(uint32_t *n)
 static void reset_model(void)
 {
     memset(abuf, 0, sizeof abuf); playing = 0; pos_in_half = 0; flag = 0; flag_never = 0; late = 0;
-    filled[0] = filled[1] = 1; irq_enabled = 1; irq_mask_calls = irq_unmask_calls = irq_attach_calls = 0; irq_cli = 0;
+    filled[0] = filled[1] = 1; irq_enabled = 1; irq_mask_calls = irq_unmask_calls = irq_attach_calls = 0; irq_cli = 0; fm1_ms = 0;
     isr_runs = isr_runs_masked = 0; boot_halves = boot_timeout = 0; boot_frames = 0; nframes_rec = 0;
     wdt_last = now_fr; wdt_maxgap = 0; wdt_feeds = 0; polls = 0; edges_taken = encs_taken = 0;
+    boot_splash_frames = boot_splash_ms = boot_splash_skipped = 0; boot_skip_req = 0;
+    skip_at_ms = 0; test_skip_now = 0;
 }
 
 int main(int argc, char **argv)
@@ -328,9 +344,77 @@ int main(int argc, char **argv)
         boot_run();
         fr0 = boot_frames; h0 = boot_halves;
         CHECK("boot_run_sequence", fr0 >= 2u && h0 > 0u && irq_mask_calls == 1 && irq_unmask_calls == 1 && irq_attach_calls == 0 && irq_enabled &&
-              edges_taken == 1 && encs_taken == 7 && boot_timeout == 0 && wdt_maxgap <= FRAME_MS * 441u / 10u,
-              "%u fade frames, %u halves fed, mask %d unmask %d attach %d, drain edges %u encoders %u, longest watchdog gap %.1f ms",
-              fr0, h0, irq_mask_calls, irq_unmask_calls, irq_attach_calls, edges_taken, encs_taken, wdt_maxgap * 1000.0 / FS);
+              edges_taken == 2 && encs_taken == 7 && boot_timeout == 0 && wdt_maxgap <= FRAME_MS * 441u / 10u &&
+              boot_splash_frames == 1u && boot_splash_ms >= 2000u && boot_splash_ms <= 2000u + FRAME_MS && !boot_splash_skipped,
+              "%u fade frames, %u halves fed, mask %d unmask %d attach %d, drain edges %u encoders %u, splash %u frame %u ms, longest watchdog gap %.1f ms",
+              fr0, h0, irq_mask_calls, irq_unmask_calls, irq_attach_calls, edges_taken, encs_taken,
+              boot_splash_frames, boot_splash_ms, wdt_maxgap * 1000.0 / FS);
+        /* the last blit of boot_run is the 240x240 panel photograph */
+        {
+            uint32_t d = 0, x, y;
+            for (y = 0; y < 240u; y++)
+                for (x = 0; x < 240u; x++)
+                    if (fb[y * 240u + x] != POLI_SPLASH_PAL[POLI_SPLASH_IDX[y * 240u + x]]) d++;
+            CHECK("splash_pixels", d == 0, "%u of 57600 pixels differ from the 256-colour splash", d);
+            write_ppm("boot-splash.ppm", fb);
+        }
+        /* the user's Init patch is back (sting used a temporary apply) */
+        {
+            uint8_t k[31], sw, x[6], k2[31], sw2, x2[6];
+            poli_nav_patch_get(k, &sw); poli_nav_patch_get_x(x);
+            poli_nav_init(); poli_preset_init(0);
+            poli_nav_patch_get(k2, &sw2); poli_nav_patch_get_x(x2);
+            CHECK("splash_restored_init", memcmp(k, k2, 31) == 0 && sw == sw2 && memcmp(x, x2, 6) == 0,
+                  "nav patch after boot_run vs a fresh Init");
+        }
+    }
+
+    /* 3b. sting audio under the splash: Rough Reese, sounding A1, filter sweep, no clip, then silence after restore */
+    reset_model();
+    {
+        static int32_t sp[200000]; uint64_t k; int32_t pk = 0, q15; uint32_t nz = 0, nz_tail = 0;
+        polivoks_init(); poli_nav_init(); poli_preset_init(0);
+        spk = sp; spk_n = 0; spk_cap = sizeof sp / sizeof sp[0]; late = 0;
+        fm1_ms = 0;
+        boot_splash_run();
+        /* continue 100 ms after restore so the tail of the mute is included */
+        model_advance(4410u);
+        for (k = 0; k < spk_n; k++) {
+            int32_t a = sp[k] < 0 ? -sp[k] : sp[k];
+            if (a > pk) pk = a;
+            if (sp[k]) nz++;
+        }
+        q15 = pk >> 7;   /* platform.c's << 7, back to Q15 */
+        /* last 80 ms should be silent: the patch was restored and the note released */
+        for (k = spk_n > 3528u ? spk_n - 3528u : 0; k < spk_n; k++) if (sp[k]) nz_tail++;
+        CHECK("sting_audible", nz > 20000u, "%u non-zero speaker frames in the 2 s splash (cap %llu)", nz, (unsigned long long)spk_n);
+        CHECK("sting_no_clip", q15 < 30000 && q15 > 4000, "Q15 peak %d (%.2f dBFS), headroom vs 30000",
+              q15, q15 ? 20.0 * __builtin_log10(q15 / 32767.0) : -99);
+        CHECK("sting_no_underrun", late == 0 && irq_enabled, "underrun halves %u, IRQ enabled %d", late, irq_enabled);
+        CHECK("sting_restore_silent", nz_tail == 0, "%u non-zero frames in the last 80 ms after restore", nz_tail);
+        {
+            static int16_t out16[200000]; uint32_t n = (uint32_t)(spk_n > 200000u ? 200000u : spk_n);
+            uint32_t i;
+            for (i = 0; i < n; i++) {
+                int32_t s = sp[i] >> 7;
+                if (s > 32767) s = 32767;
+                if (s < -32768) s = -32768;
+                out16[i] = (int16_t)s;
+            }
+            write_wav16("boot-sting-host.wav", out16, n, 44100u);
+        }
+        spk = 0;
+    }
+
+    /* 3c. a button press skips the rest of the 2 s */
+    reset_model();
+    {
+        polivoks_init(); poli_nav_init(); poli_preset_init(0);
+        fm1_ms = 0; skip_at_ms = 400u;
+        boot_splash_run();
+        CHECK("splash_skip", boot_splash_skipped == 1u && boot_splash_ms >= 400u && boot_splash_ms <= 400u + 2u * FRAME_MS,
+              "skipped=%u after %u ms (want about 400)", boot_splash_skipped, boot_splash_ms);
+        skip_at_ms = 0; test_skip_now = 0;
     }
 
     /* 4. ADPCM: the C decoder vs the generator's Python decoder, and vs the encoder input */

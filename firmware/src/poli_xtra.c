@@ -199,6 +199,15 @@ uint32_t xtra_gen(void) { return xt.gen; }
 int xtra_c2(void) { return xt.c2; }
 void xtra_set_c2(int s, uint32_t late) { if (xt.c2 != (uint8_t)s) xt.gen++; xt.c2 = (uint8_t)s; xt.c2_late = late; }
 uint32_t xtra_c2_late(void) { return xt.c2_late; }
+static xt_c2_rep_t xt_c2_rep XT_KEEP;
+static uint8_t xt_c2_rep_on XT_KEEP;
+void xtra_set_c2_report(const xt_c2_rep_t *r)
+{
+    if (r) xt_c2_rep = *r;
+    xt_c2_rep_on = r != 0;
+    xt.gen++;
+}
+const xt_c2_rep_t *xtra_c2_report(void) { return xt_c2_rep_on ? &xt_c2_rep : 0; }
 uint32_t xtra_ticks_total(void) { return xt.ticks_total; }
 static const xt_pat_t *xt_pat(int k) { return k == XT_PAT_USER ? &xt.user : &XT_PAT[k < XT_PAT_USER ? k : k - 1]; }
 int xtra_drum_hit(int pat, int voice, int step)   /* voice 0 kick, 1 snare, 2 closed hat (the 8 original lanes) */
@@ -357,7 +366,8 @@ void xtra_push(void)
         xf_par.mix_on = xt_mix_wanted() && xt.c2 == 3;
     }
 }
-int xtra_fx_wanted(void) { return xt.on[XW_DLY] || xt.on[XW_REV] || xt.on[XW_DRUM] || xt_mix_wanted(); }
+static int xf_usr_playing(void);               /* v1.3k: a PLAY from the flash page (poli_drum_usr.inc) */
+int xtra_fx_wanted(void) { return xt.on[XW_DLY] || xt.on[XW_REV] || xt.on[XW_DRUM] || xt_mix_wanted() || xf_usr_playing(); }
 
 /* ---- notes to the voice (polivoks_midi: the one way in, as MIDI) */
 static void xt_off(uint8_t *cur)
@@ -806,6 +816,7 @@ void xtra_set_lane_state(int g, int s)
 static void xt_hit(uint32_t inst, uint32_t vel, uint32_t pm)
 {
     uint32_t w = xf_par.trw;
+    if (inst >= XF_USR_BASE && !xf_usr_ok(inst - XF_USR_BASE)) return;   /* v1.3k: an empty user sound plays nothing */
     if (inst >= XF_SMP_BASE) xf_smp_prepare(inst);
     xf_par.trq[w & (XF_TRQ - 1u)] = inst | vel << 8 | pm << 16;
     xf_par.trw = w + 1u;
@@ -1397,6 +1408,7 @@ void xtra_transport(int run)
 void xtra_tick(uint32_t now)
 {
     uint32_t dt = now - xt.last_ms, tq, n = 0;
+    xf_usr_tick(now);                            /* v1.3k: a PLAY from the flash page */
     xt.last_ms = now;
     xt.ext = xt.ext_ms != 0u && now - xt.ext_ms < 500u;
     if (!xt.ext) {
@@ -1790,6 +1802,56 @@ void xtra_rec_move(int steps)
     if (!xt.rec || steps == 0 || n < 1) return;
     xt.rec_cur = (uint8_t)((((int)xt.rec_cur + steps) % n + n) % n);
     xt.gen++;
+}
+
+/* ---- v1.3h SEQ + DRUM memory: one little-endian image, 192 bytes.
+ *   0 "PVSQ"   4 version 1   5 STEPS 1..64   6 BPM   7 RATE   8 GATE   9 USER style   10 USER kit   11 USER lng
+ *  12..75 the 64 steps (0..127 a note, 255 a rest)   76..109 USER lanes 17 x u16   110 roll u32   114 bells 2 x u32
+ * 122..189 per-hit chance 17 x u32   190..191 0 (spare). The flash header around it adds magic, length and CRC. */
+#define XT_SQ_MAGIC 0x51535650u                  /* "PVSQ" */
+#define XT_SQ_VER 1u
+static void xt_sq_put32(uint8_t *b, uint32_t v) { b[0] = (uint8_t)v; b[1] = (uint8_t)(v >> 8); b[2] = (uint8_t)(v >> 16); b[3] = (uint8_t)(v >> 24); }
+static uint32_t xt_sq_get32(const uint8_t *b) { return (uint32_t)b[0] | (uint32_t)b[1] << 8 | (uint32_t)b[2] << 16 | (uint32_t)b[3] << 24; }
+int xtra_seqdrum_export(void *p, uint32_t n)
+{
+    uint8_t *b = (uint8_t *)p;
+    int i;
+    if (!b || n < XT_SQ_BLOB) return -1;
+    memset(b, 0, XT_SQ_BLOB);
+    xt_sq_put32(b, XT_SQ_MAGIC);
+    b[4] = XT_SQ_VER;
+    for (i = 0; i < 4; i++) b[5 + i] = (uint8_t)xt.k[XW_SEQ][i];
+    b[9] = xt.user_style; b[10] = xt.user.kit; b[11] = xt.user.lng;
+    for (i = 0; i < XT_SEQ_N; i++) b[12 + i] = xt.seq[i];
+    for (i = 0; i < 17; i++) { b[76 + 2 * i] = (uint8_t)xt.user.l[i]; b[77 + 2 * i] = (uint8_t)(xt.user.l[i] >> 8); }
+    xt_sq_put32(b + 110, xt.user.roll);
+    xt_sq_put32(b + 114, xt.user.bell[0]);
+    xt_sq_put32(b + 118, xt.user.bell[1]);
+    for (i = 0; i < 17; i++) xt_sq_put32(b + 122 + 4 * i, xt.chance[i]);
+    return XT_SQ_BLOB;
+}
+int xtra_seqdrum_import(const void *p, uint32_t n)
+{
+    const uint8_t *b = (const uint8_t *)p;
+    int i;
+    if (!b || n < XT_SQ_BLOB || xt_sq_get32(b) != XT_SQ_MAGIC || b[4] != XT_SQ_VER || b[190] || b[191]) return -1;
+    for (i = 0; i < 4; i++) if (b[5 + i] < XT_LO[XW_SEQ][i] || b[5 + i] > XT_HI[XW_SEQ][i]) return -1;
+    for (i = 0; i < XT_SEQ_N; i++) if (b[12 + i] > 127u && b[12 + i] != 255u) return -1;
+    if (b[9] > XT_PACKS || b[10] > 1u) return -1;
+    if (xt.run) return -1;                       /* (boot only: never under a playing sequence) */
+    for (i = 0; i < 4; i++) xt.k[XW_SEQ][i] = (int16_t)b[5 + i];
+    for (i = 0; i < XT_SEQ_N; i++) xt.seq[i] = b[12 + i];
+    xt.user_style = b[9]; xt.user.kit = b[10]; xt.user.lng = b[11];
+    for (i = 0; i < 17; i++) xt.user.l[i] = (uint16_t)(b[76 + 2 * i] | b[77 + 2 * i] << 8);
+    xt.user.roll = xt_sq_get32(b + 110);
+    xt.user.bell[0] = xt_sq_get32(b + 114);
+    xt.user.bell[1] = xt_sq_get32(b + 118);
+    for (i = 0; i < 17; i++) xt.chance[i] = xt_sq_get32(b + 122 + 4 * i);
+    xt.rec_cur = 0;
+    xt_load_wp();                                /* the USER pattern plays as stored if it is the selected one */
+    xtra_push();
+    xt.gen++;
+    return 0;
 }
 
 void xtra_init(void)

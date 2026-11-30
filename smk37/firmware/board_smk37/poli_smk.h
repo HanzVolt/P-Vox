@@ -58,7 +58,7 @@
 enum {
     SMK_FADER_BANK_A = 0,               /* cutoff / res / contour / drive */
     SMK_FADER_BANK_B = 1,               /* amp A / D / S / R */
-    SMK_PAD_PAGES = 4,                  /* 1-16 / 17-32 / 33-48 / 49-63 (15 on the last page) */
+    SMK_PAD_PAGES = (PV_NTOTAL + 15) / 16,   /* v1.3f: 5 pages: 1-16 / 17-32 / 33-48 / 49-64 / 65-73 (DARK 64-73) */
     SMK_MOD_DEAD = 12,                  /* raw ADC counts at the bottom of travel */
     SMK_MOD_MINSPAN = 80                /* until the wheel has shown a real span */
 };
@@ -71,7 +71,7 @@ static const uint8_t SMK_FADER_CC[2][4] = {
 
 static uint8_t smk_prev_buttons;
 static uint8_t smk_fader_bank;          /* 0 = A, 1 = B; FADER BANK LED on when B */
-static uint8_t smk_pad_page;            /* 0..3; KNOB BANK LED on when not page 0 */
+static uint8_t smk_pad_page;            /* 0..4 (v1.3f); KNOB BANK LED on when not page 0 */
 static uint8_t smk_fad_last[4];
 static uint8_t smk_fad_shown[4];         /* display-only 0-127, hysteresis H=12 */
 static uint8_t smk_fad_arm[4];          /* soft takeover: armed after the fader moves */
@@ -213,8 +213,10 @@ static int32_t smk_live_cur(int k)
 static void smk_live_write(int k, int32_t v)
 {
     if (smk_fader_bank == SMK_FADER_BANK_A) {
-        if (k == 0)
+        if (k == 0) {
+            polivoks_cut_glide_stop();   /* v1.3m */
             poli_cut = v;
+        }
         else
             poli_res = v;
         return;
@@ -247,6 +249,7 @@ static int32_t smk_cut_tgt_now(void)
 static void smk_cut_start_or_retarget(int32_t tgt)
 {
     int was = smk_cut_run;
+    polivoks_cut_glide_stop();      /* v1.3m: the fader's own ramp has the cutoff (no knob / CC glide under it) */
     smk_cut_tgt = tgt;
     if (poli_cut == tgt) {
         smk_cut_run = 0;
@@ -275,6 +278,7 @@ static void smk_fader_ms_tick(void)
             smk_cut_run = 1;
     }
     if (smk_cut_run) {
+        polivoks_cut_glide_stop();      /* v1.3m: the fader's ramp has the cutoff */
         poli_cut = smk_cut_smooth_tick(poli_cut, smk_cut_tgt);
         if (poli_cut == smk_cut_tgt)
             smk_cut_run = 0;
@@ -464,7 +468,7 @@ static void smk_soft_take(uint8_t *last, uint8_t *arm, int cc, int val)
 
 static int smk_pad_page_len(int page)
 {
-    int n = PV_NSLOT - page * 16;
+    int n = PV_NTOTAL - page * 16;   /* v1.3f: + DARK */
     if (n > 16)
         n = 16;
     if (n < 0)

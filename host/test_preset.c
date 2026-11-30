@@ -176,7 +176,7 @@ static int view_cur(void) { poli_preset_view_t v; poli_preset_view(&v); return v
 static void load_slot(int s)
 {
     int d = s - view_cur();
-    poli_preset_turn(d ? d : PV_NSLOT, 0);
+    poli_preset_turn(d ? d : PV_NTOTAL, 0);   /* v1.3f: the bar walks 63 + 10 DARK */
     poli_preset_sel();
 }
 static int bank_eq(const pv_bank_t *a, const pv_bank_t *b) { return memcmp(a->rec, b->rec, sizeof a->rec) == 0; }
@@ -386,9 +386,9 @@ int main(void)
         poli_preset_turn(3, 0); poli_preset_cancel(); poli_preset_view(&v);
         ok = ok && v.mode == PV_MODE_NONE && v.cur == c0;
         poli_preset_turn(-1, 0); poli_preset_turn(-1, 0); poli_preset_sel(); poli_preset_view(&v);
-        ok = ok && v.cur == (c0 + PV_NSLOT - 2) % PV_NSLOT;
+        ok = ok && v.cur == (c0 + PV_NTOTAL - 2) % PV_NTOTAL;   /* v1.3f: 73-slot bar */
         poli_preset_turn(-(c0 + 10), 0); poli_preset_view(&v);
-        ok = ok && v.target == (v.cur - (c0 + 10) + 2 * PV_NSLOT) % PV_NSLOT;
+        ok = ok && v.target == (v.cur - (c0 + 10) + 2 * PV_NTOTAL) % PV_NTOTAL;
         poli_preset_cancel();
         expect("twist does not load; SEL loads; timeout and cancel keep the sound", ok, "bar 4 s");
     }

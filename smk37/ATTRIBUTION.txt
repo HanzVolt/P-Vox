@@ -4,6 +4,7 @@ P-Vox (Polivoks firmware for the M-VAVE FM-1) by Hans Volt: attribution and noti
 Licence summary
   The code is GPL-3.0-only (LICENSE, and each file's SPDX header).
   The HV logo is (C) Hans Volt, ALL RIGHTS RESERVED. It is not covered by the GPL (details below).
+  The post-boot splash photograph of the P-VOX panel is (C) Hans Volt, ALL RIGHTS RESERVED (details below).
   The boot voice is Hans Volt's own recording of the line "Polivoks by Hans Volt" (details below).
   It is not offered under GPL-3.0.
 
@@ -25,6 +26,19 @@ The load screen's HV logo (the HanzVolt "HV" logo, the same picture FORM 1.3 sho
   does not grant you any right to it. It is included with Hans's permission for the Polivoks FM-1 firmware.
   To build without it: build with -DPOLI_BOOT_SCREEN=0 (no load screen), or replace the picture.
 
+The post-boot splash photograph (the P-VOX panel, shown for 2 seconds after the voice)
+  Files: assets/logo/pvox_panel_splash.jpg (1500 x 813, sha256
+         e92ed023fcc5ef2bce386dd6c831d42b683df0b7a7d40acaf88ee34e5633ef84),
+         assets/logo/pvox_panel_splash_240.png (the 240 x 240 fitted preview: square crop
+         420,20,1080,680 of the source, then LANCZOS, sha256
+         3ade5fcf22c841c3f42bc40069768bc18da4bb6fd79713dded97b72f764c6ecb),
+         and firmware/src/poli_boot_splash.h generated from the crop by tools/gen_poli_splash.py
+         (256-colour RGB565 palette + index bytes, drawn by firmware/src/poli_boot.c).
+  Copyright (C) Hans Volt (HanzVolt). All rights reserved.
+  The photograph is NOT licensed under GPL-3.0. It is not part of the GPL-licensed code of this tree, and the
+  GPL does not grant you any right to it. It is included with Hans's permission for the P-Vox firmware.
+  To build without it: build with -DPOLI_BOOT_SCREEN=0 (no load screen), or replace the picture.
+
 The load screen's voice ("Polivoks by Hans Volt")
   Files: assets/voice/Polivoks-by-Hans-Volt-fx.wav (sha256 833820739654df23a8aff9603d4bd61fc0c4ea466578a075fd347324f01bd9df)
          and firmware/src/poli_boot_voice.h generated from it by tools/gen_poli_boot.py.
@@ -40,6 +54,21 @@ The drum-sample bank (v1.3, local test build)
   The encoded audio is NOT offered under GPL-3.0 by this repository (same treatment as the boot voice).
   Filenames may reflect commercial pack sources; redistribution (public / hub) needs Hans's confirmation
   of the licence terms. This local test build does not publish or commit a hub listing.
+
+User drum sounds loaded from the flash page (v1.3k drum swap, local test build)
+  Files: firmware/src/poli_drum_usr.inc (slot format, SysEx upload, commit and read-back), tools/pvox_drum_page.js
+         (the DRUM SOUNDS section of the flash pages: WAV / AIFF reading, conversion, upload frames), and
+         tools/pvox_drum_fixture.js, host/test_drumusr.c, host/shot_drumusr.c.
+  Adapted from the HV-GTAR drum swap: firmware/src/gtr_drums.c (slot header, BEGIN / DATA / COMMIT / ERASE /
+  AUDITION protocol, CRC-32 check, read-back, header written last) and tools/drum_page.js (the WAV reader, the
+  7-in-8 SysEx packing, the per-slot page controls), Copyright (C) 2026 HanzVolt, GPL-3.0-only.
+  Changed for P-Vox (29 Nov 2026): own SysEx tag "PVD" and image magic "PVD1", 8 sounds of 16 KiB in the
+  unused preset-store slots, 16 kHz IMA-ADPCM as the built-in bank, AIFF / AIFC input, in-browser resampling.
+  No HV-GTAR samples are included. Sounds a user loads are their own; nothing is shipped with the firmware.
+
+Core 2 hand-off fix (v1.3k, local test build)
+  Files: firmware/hal/fm1_cpu1.h, firmware/hal/fm1_irq.h, firmware/src/poli_ui.c (CORE 2 OFF reason codes).
+  From the v1.3i-fix (c2off) tree, after Jangada dfed2cd and X0X 1.0.5 / Melodee #21 (fm1-x0x#10), GPL-3.0-only.
 
 Terminus Font (screen text, unchanged): (C) 2020 Dimitar Toshkov Zhekov, SIL Open Font License 1.1,
   assets/fonts/Terminus-LICENSE.txt.

@@ -19,10 +19,10 @@ static const int8_t WIN_SLOT[NAV_NWIN][4] = {
     { SLOT_FOOT1, SLOT_SHAPE1, SLOT_FM, SLOT_MOD_PITCH },
     { SLOT_FOOT2, SLOT_SHAPE2, SLOT_DETUNE, SLOT_MOD_PITCH2 },
     { SLOT_LFO_RATE, SLOT_LFO_SHAPE, SLOT_LFO_RST, SLOT_LFO_SYNC },
-    { SLOT_MOD_PITCH, SLOT_MOD_PITCH2, SLOT_EMPTY, SLOT_EMPTY },
+    { SLOT_MOD_PITCH, SLOT_MOD_PITCH2, SLOT_PENV_AMT, SLOT_PENV_DEC },   /* v1.3h: K3/K4 PITCH ENV */
     { SLOT_LV1, SLOT_LV2, SLOT_NOISE, SLOT_EXT },
     { SLOT_CUT, SLOT_RES, SLOT_CONT, SLOT_DRIVE },
-    { SLOT_MOD_CUT, SLOT_VEL, SLOT_EMPTY, SLOT_EMPTY },
+    { SLOT_MOD_CUT, SLOT_VEL, SLOT_SUB, SLOT_EMPTY },   /* v1.3f: K3 SUB, beside the BASS switch (SEL) */
     { SLOT_ATK_F, SLOT_DEC_F, SLOT_SUS_F, SLOT_REL_F },
     { SLOT_ATK_A, SLOT_DEC_A, SLOT_SUS_A, SLOT_REL_A },
     { SLOT_MOD_AMP, SLOT_EMPTY, SLOT_EMPTY, SLOT_EMPTY },
@@ -130,7 +130,8 @@ static uint32_t lfo_inc_of(int p)
  * Frequency lock only: no continuous phase lock, so phase can drift slowly (unmeasured on hardware).
  * Hz assume the 44100 sample rate, like every other rate in this firmware. */
 static const uint8_t SYNC_CLK[10] = { 0, 96, 48, 24, 16, 12, 8, 6, 4, 3 };   /* FREE 1/1 1/2 1/4 1/4T 1/8 1/8T 1/16 1/16T 1/32 */
-static const int8_t X_SLOT[3] = { SLOT_LFO_RST, SLOT_LFO_SYNC, SLOT_VEL };
+static const int8_t X_SLOT[NAV_NX] = { SLOT_LFO_RST, SLOT_LFO_SYNC, SLOT_VEL, SLOT_SUB,   /* v1.3f: + SUB */
+                                       SLOT_PENV_AMT, SLOT_PENV_DEC };                   /* v1.3h: + PITCH ENV */
 #define CLK_W 24u
 #define CLK_GAP_MS 500u
 static uint32_t clk_t[CLK_W + 1u];
@@ -368,6 +369,7 @@ static void env_knob(int which, int stage, int p)
     push_adsr(which);
 }
 
+static uint8_t nav_cut_snap;   /* v1.3m: 1 inside a preset load / patch set: the cutoff is set at once */
 static void apply_kind(int kind, int dv)
 {
     switch (kind) {
@@ -380,7 +382,7 @@ static void apply_kind(int kind, int dv)
         return;
     case SLOT_CUT:
         pos[kind] = (int16_t)step_to(pos[kind], dv, 0, 127);
-        poli_cut = poli_cut_of_knob(pos[kind]);
+        polivoks_cut_set(poli_cut_of_knob(pos[kind]), nav_cut_snap);   /* v1.3m: a turn / CC glides */
         break;
     case SLOT_RES:
         pos[kind] = (int16_t)step_to(pos[kind], dv, 0, 127);
@@ -470,6 +472,18 @@ static void apply_kind(int kind, int dv)
     case SLOT_LFO_RST:
         pos[kind] = (int16_t)step_to(pos[kind], dv, 0, 1);
         polivoks_set_lfo_restart((uint8_t)pos[kind]);
+        break;
+    case SLOT_PENV_AMT:   /* v1.3h: PITCH ENV start offset, semitones -24..+24 (0 = off) */
+        pos[kind] = (int16_t)step_to(pos[kind], dv, -POLI_PENV_MAX, POLI_PENV_MAX);
+        polivoks_set_penv_amt(pos[kind]);
+        break;
+    case SLOT_PENV_DEC:   /* v1.3h: PITCH ENV decay knob 0..127 = 5..2000 ms (to 5 %) */
+        pos[kind] = (int16_t)step_to(pos[kind], dv, 0, 127);
+        polivoks_set_penv_dec(pos[kind]);
+        break;
+    case SLOT_SUB:   /* v1.3f: 0 off .. 127 full (POLI_SUB_MAX sine peak before the amp VCA) */
+        pos[kind] = (int16_t)step_to(pos[kind], dv, 0, 127);
+        polivoks_set_sub(scale_u7(pos[kind], 0, POLI_SUB_MAX));
         break;
     case SLOT_VEL:
         pos[kind] = (int16_t)step_to(pos[kind], dv, 0, 127);
@@ -568,6 +582,9 @@ void poli_nav_init(void)
     pos[SLOT_LFO_RST] = 0;      /* OFF */
     pos[SLOT_LFO_SYNC] = 0;     /* FREE */
     pos[SLOT_VEL] = 0;          /* off */
+    pos[SLOT_SUB] = 0;          /* v1.3f: SUB off */
+    pos[SLOT_PENV_AMT] = 0;     /* v1.3h: PITCH ENV off */
+    pos[SLOT_PENV_DEC] = 0;
     clk_n = 0; clk_q8 = 0; clk_odd = 0; clk_start = 0;
     lfo_inc_now = 486977u;      /* the engine boot value, until a load or a turn */
     xw = -1;
@@ -918,6 +935,7 @@ static int nav_klo(int kind)
     switch (kind) {
     case SLOT_FOOT1: case SLOT_FOOT2: return -2;
     case SLOT_DETUNE: case SLOT_TUNE: return -64;
+    case SLOT_PENV_AMT: return -POLI_PENV_MAX;
     default: return 0;
     }
 }
@@ -931,6 +949,7 @@ static int nav_khi(int kind)
     case SLOT_LFO_RST: return 1;
     case SLOT_LFO_SYNC: return 9;
     case SLOT_DETUNE: case SLOT_TUNE: return 64;
+    case SLOT_PENV_AMT: return POLI_PENV_MAX;
     default: return 127;
     }
 }
@@ -977,6 +996,7 @@ void poli_nav_patch_set(const uint8_t k[NAV_NKNOB], uint8_t sw)
         if (p > nav_khi(kind)) p = nav_khi(kind);
         pos[kind] = (int16_t)p;
     }
+    nav_cut_snap = 1;
     for (i = 0; i < NAV_NKNOB; i++) {
         int kind = SLOT_CUT + i;
         if (kind == SLOT_SHAPE1) {
@@ -990,6 +1010,7 @@ void poli_nav_patch_set(const uint8_t k[NAV_NKNOB], uint8_t sw)
         } else
             apply_kind(kind, 0);
     }
+    nav_cut_snap = 0;
     for (i = 0; i < NAV_NX; i++) {   /* extras back to OFF / FREE / 0; poli_nav_patch_set_x follows for a stored record */
         pos[X_SLOT[i]] = 0;
         apply_kind(X_SLOT[i], 0);
@@ -999,6 +1020,15 @@ void poli_nav_patch_set(const uint8_t k[NAV_NKNOB], uint8_t sw)
     nav_gen++;
 }
 int poli_nav_patch_max_x(int i) { return (i < 0 || i >= NAV_NX) ? 0 : nav_khi(X_SLOT[i]); }
+/* v1.3h: an extra's stored byte -> its position. PITCH ENV amount is a signed byte; the rest are 0..max. */
+static int nav_x_pos(int i, uint8_t b) { return X_SLOT[i] == SLOT_PENV_AMT ? (int)(int8_t)b : (int)b; }
+uint8_t poli_nav_patch_clean_x(int i, uint8_t b)
+{
+    int p;
+    if (i < 0 || i >= NAV_NX) return 0u;
+    p = nav_x_pos(i, b);
+    return (p < nav_klo(X_SLOT[i]) || p > nav_khi(X_SLOT[i])) ? 0u : b;
+}
 void poli_nav_patch_get_x(uint8_t x[NAV_NX])
 {
     int i;
@@ -1009,8 +1039,8 @@ void poli_nav_patch_set_x(const uint8_t x[NAV_NX])
     int i;
     uint32_t keep = nav_edits;
     for (i = 0; i < NAV_NX; i++) {
-        int p = x ? x[i] : 0;
-        if (p > nav_khi(X_SLOT[i])) p = 0;   /* not a value this build knows: the default, not a rejected record */
+        int p = x ? nav_x_pos(i, x[i]) : 0;
+        if (p < nav_klo(X_SLOT[i]) || p > nav_khi(X_SLOT[i])) p = 0;   /* not a value this build knows: the default, not a rejected record */
         pos[X_SLOT[i]] = (int16_t)p;
         apply_kind(X_SLOT[i], 0);
     }
@@ -1032,7 +1062,8 @@ static const uint8_t CC_SLOT[][2] = {
     {70, SLOT_CONT}, {71, SLOT_RES}, {72, SLOT_REL_A}, {73, SLOT_ATK_A},
     {74, SLOT_CUT}, {75, SLOT_DEC_A}, {76, SLOT_LFO_RATE}, {77, SLOT_FM},
     {78, SLOT_NOISE}, {79, SLOT_SUS_A}, {92, SLOT_MOD_AMP}, {94, SLOT_DETUNE},
-    {102, SLOT_ATK_F}, {103, SLOT_DEC_F}, {104, SLOT_SUS_F}, {105, SLOT_REL_F}
+    {102, SLOT_ATK_F}, {103, SLOT_DEC_F}, {104, SLOT_SUS_F}, {105, SLOT_REL_F},
+    {106, SLOT_PENV_AMT}, {107, SLOT_PENV_DEC}   /* v1.3h: 106 0..127 -> -24..+24 st (64 = +0), 107 decay */
 };
 
 void poli_nav_cc(uint8_t cc, uint8_t val)

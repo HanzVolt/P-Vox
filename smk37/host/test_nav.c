@@ -167,6 +167,7 @@ int main(void)
            && v.roll == 0 && slot(0) == SLOT_CUT && v.switch_kind == SW_LPBP, "first filter window");
     cut0 = poli_cut;
     poli_nav_knob(0, 1);
+    polivoks_cut_settle();   /* v1.3m: a turn glides (~23 ms); the test reads where it lands */
     snprintf(line, sizeof line, "cut %d -> %d", cut0, poli_cut);
     expect("k1_cutoff", poli_cut > cut0 && poli_cut <= 30000, line);
     expect("select_lp_bp", poli_bp == 0, "starts LP");
@@ -345,21 +346,26 @@ int main(void)
         int32_t c0, c1, c2, c3, c4;
         poli_nav_init();
         poli_nav_section(NAV_SEC_FX);   /* K1 = cutoff, 0..127 */
+        polivoks_cut_settle();   /* v1.3m: each reading after the glide has landed */
         c0 = poli_cut;
         poli_nav_tick_ms(0);
         poli_nav_knob(0, 1);
         poli_nav_knob(0, 1);
         poli_nav_knob(0, 1);
+        polivoks_cut_settle();
         c1 = poli_cut;
         expect("accel_off_without_time", c1 > c0 && (c1 - c0) < 800, "three slow-clock clicks stay 1 each");
         poli_nav_tick_ms(1000);
         poli_nav_knob(0, 1);
+        polivoks_cut_settle();
         c2 = poli_cut;
         poli_nav_tick_ms(1005);
         poli_nav_knob(0, 1);
+        polivoks_cut_settle();
         c3 = poli_cut;
         poli_nav_tick_ms(1010);
         poli_nav_knob(0, 1);
+        polivoks_cut_settle();
         c4 = poli_cut;
         expect("accel_first_two_are_fine", (c3 - c2) > 0 && (c3 - c2) < 800, "first two of a fast turn are x1");
         expect("accel_third_is_faster", (c4 - c3) > (c3 - c2) * 4, "third 5 ms detent is accelerated");
@@ -367,6 +373,7 @@ int main(void)
         {
             int32_t before = poli_cut, after;
             poli_nav_knob(0, -1);
+            polivoks_cut_settle();
             after = poli_cut;
             expect("accel_reverse_is_fine", before - after > 0 && before - after < 800, "turn back is x1");
         }

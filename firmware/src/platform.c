@@ -126,6 +126,16 @@ static volatile uint32_t fm1_ms;                /* milliseconds since power-on (
 
 /* ---- flash: read anywhere; erase / program only the update's staging area and the app's store (store.h) */
 #include "store.h"
+/* v1.3m (c2guard): every flash erase / write goes through fl_c2_begin / fl_c2_end (fm1_flash.h hooks; below, after
+ * the output stage). fl_busy / fl_last_ms also go into a core-2 fault record (fm1_cpu1.h) */
+static void fl_c2_begin(void);
+static void fl_c2_end(void);
+#define FL_C2_BEGIN() fl_c2_begin()
+#define FL_C2_END() fl_c2_end()
+static volatile uint32_t fl_busy, fl_last_ms = 0xFFFFFFFFu, fl_guards, fl_guard_timeouts;
+#define FM1_C1_NOW_MS fm1_ms
+#define FM1_C1_FL_BUSY fl_busy
+#define FM1_C1_FL_LAST fl_last_ms
 #include "fm1_flash.h"
 static uint8_t flash_ok;
 static int st_read(uint32_t off, void *dst, uint32_t n)
@@ -348,6 +358,9 @@ void fm1_timer5_irq(void)
     while (acc >= 1000u * FM1_TICKS_PER_US) {
         acc -= 1000u * FM1_TICKS_PER_US;
         fm1_ms++;
+#ifdef APP_CUT_GLIDE_TICK
+        APP_CUT_GLIDE_TICK();          /* v1.3m: the panel / CC cutoff glide, one real ms */
+#endif
     }
     if (usb_due)
         owed |= 1u;
@@ -389,6 +402,8 @@ static int32_t abuf[2u * HALF_WORDS] __attribute__((aligned(4)));
 static volatile int32_t master_q12 = 2048;
 #include "out_mute.h"
 static void app_audio(int32_t *out, uint32_t n);
+#include "poli_scope.h"                      /* v1.3l: the screen's oscilloscope copy (reads the half only) */
+#include "fl_c2_guard.h"                    /* v1.3m (c2guard): fl_c2_begin / fl_c2_end */
 static void app_main(void);
 
 void fm1_alnk0_irq(void)                       /* via isr_alnk0 (hal/fm1_isr.S) */
@@ -407,6 +422,7 @@ void fm1_alnk0_irq(void)                       /* via isr_alnk0 (hal/fm1_isr.S) 
             o[i] = 0;
         UAC_ONLY(uac_render_start());
         app_audio(o, HALF_FRAMES);
+        poli_scope_capture(o);                  /* v1.3l scope: 128 values to a RAM ring, before MASTER; the sound is unchanged */
         out_gain_block(o, HALF_WORDS, master_q12);  /* MASTER, and the preset-load fade (out_mute.h) */
         for (b = 0; b < HALF_FRAMES; b += 32u)
             UAC_ONLY(uac_tap(o + 2u * b, 32u));   /* the computer records what the speaker plays */
@@ -460,7 +476,14 @@ static void platform_poll(void)
     static int32_t knob_avg = 512 * 16;
     int32_t a;
     fm1_wdt_feed();
+    fl_c2_poll();                               /* v1.3m (c2guard): core 2 and the output back after a flash write */
     usb_retry(fm1_ms);
+#ifdef APP_SYSEX
+    if (sx_ready) {                             /* the app's own frames (F0 7D ...) before the updater sees them (v1.3k drum swap; as HV-GTAR) */
+        RING_PUBLISH();
+        if (sx_frame_len >= 1u && sx_frame[0] == 0x7Du) { APP_SYSEX(sx_frame, sx_frame_len); ota_frame_done(); }
+    }
+#endif
     ota_service();
     if (usb.ota_req) {
         usb.ota_req = 0;
@@ -528,6 +551,7 @@ void fm1_cstart(void)
     for (d = _pool_start; d < _pool_end; d++) *d = 0;
     for (s = _data_load, d = _data_start; d < _data_end; s++, d++) *d = *s;
     for (s = _rt_load, d = _rt_start; d < _rt_end; s++, d++) *d = *s;
+    fm1_irq_vec_ram();                          /* v1.3m (c2guard): the fault stubs from RAM from now on (fm1_vec.S) */
     fm1_mailbox_clear();
     fm1_guard_enable(FM1_GUARD_STACK | FM1_GUARD_WRITE | FM1_GUARD_BUS | FM1_GUARD_PC);
     fm1_boot.p3_rst = (uint8_t)p3;
@@ -553,6 +577,7 @@ void fm1_cstart(void)
                                                  * cpu1_boot; X0X: started later it never reached its entry) */
 #endif
     fm1_audio_init(abuf, HALF_WORDS, isr_alnk0, 3);   /* (abuf is zero: .bss) */
+    plat_audio_on = 1;                          /* v1.3m: the flash guard may wait for the output fade from now on */
     usb_start();
 #if FELUCCA_UART
     uart_midi_init();                           /* before TIMER5: PORTH read-modify-write */

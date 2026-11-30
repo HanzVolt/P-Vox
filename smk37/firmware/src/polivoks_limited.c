@@ -68,6 +68,54 @@ static uint8_t poli_up_f, poli_up_a, poli_fell_f, poli_fell_a;
 int32_t poli_cut = 11556;   /* panel cutoff at knob 59 on the 100 Hz..10 kHz map */
 int32_t poli_res = 6000;    /* below the bass-support knee until the knob rises */
 int32_t poli_drv = 14000;   /* input scale into the filter, not a post clip */
+/* v1.3m (glide): the panel / CC cutoff glides to a new value (one pole, ~23 ms), so the knob's and CC 74's 7-bit
+ * steps (57 cents each) are no longer heard as steps at high resonance. Stepped once a real ms from the 1 kHz timer
+ * (platform.c TIMER5, APP_CUT_GLIDE_TICK), not in the audio. A preset load, a patch set and power-on set the cutoff at
+ * once (snap). The envelope, LFO, key-track and resonance are not touched: only poli_cut, the panel value. */
+static volatile int32_t poli_cut_goal = 11556, poli_cut_q = 11556 << 8;   /* Q8 */
+static volatile uint8_t poli_cut_gliding;
+#define POLI_CUT_GLIDE_K 174                     /* 174 / 4096 per ms: 1 - e^(-1/23), 23.0 ms */
+void polivoks_cut_set(int32_t v, int snap)
+{
+    if (snap) {
+        poli_cut_gliding = 0;                    /* (first: the 1-ms tick then leaves poli_cut alone) */
+        poli_cut = v;
+        poli_cut_goal = v;
+        poli_cut_q = v << 8;
+        return;
+    }
+    if (!poli_cut_gliding) {
+        if (poli_cut == v) return;
+        poli_cut_q = poli_cut << 8;
+        poli_cut_goal = v;
+        poli_cut_gliding = 1;
+    } else poli_cut_goal = v;
+}
+void polivoks_cut_glide_stop(void) { poli_cut_gliding = 0; }   /* another writer took poli_cut (Elite fader) */
+int polivoks_cut_gliding(void) { return poli_cut_gliding; }
+/* host tests (this file is included by them): the glide's goal; run the 1-ms glide to its end (returns the ms taken) */
+static __attribute__((unused)) int32_t polivoks_cut_goal(void) { return poli_cut_goal; }
+static __attribute__((unused)) int polivoks_cut_settle(void)
+{
+    int i;
+    for (i = 0; i < 5000 && poli_cut_gliding; i++) polivoks_cut_ms_tick();
+    return i;
+}
+void polivoks_cut_ms_tick(void)                  /* 1 kHz timer, or a host test once per ms of audio */
+{
+    int32_t e, d;
+    if (!poli_cut_gliding) return;
+    e = (poli_cut_goal << 8) - poli_cut_q;
+    d = (e * POLI_CUT_GLIDE_K) >> 12;
+    if (d == 0) {
+        poli_cut_q = poli_cut_goal << 8;
+        poli_cut = poli_cut_goal;
+        poli_cut_gliding = 0;
+        return;
+    }
+    poli_cut_q += d;
+    poli_cut = (poli_cut_q + 128) >> 8;
+}
 /* Manual (eng-base specs, from the passport): common tune at least ±12%
  * (±1 tone); generator II detune at least ±25% (±2 tones). Linear in the
  * control word. Not a measured pot taper.
@@ -109,6 +157,19 @@ static int32_t poli_glide_rate = 8000;
 static int32_t poli_out_lvl = 32768;    /* unity. Not the 0.025 V / 0.25 V jacks. */
 static uint8_t poli_bass_on = 1;         /* default ON: blend rests on the supported tap */
 static int32_t poli_bass_g = 32768;      /* 0 = wet, 32768 = supported. Slews. */
+/* v1.3f SUB: level (0 = off) and phase. Sine table: poli_sub_sine.inc (tools/gen_poli_sub_sine.py). */
+static int32_t poli_sub_lv;
+static uint32_t poli_sub_ph;
+#include "poli_sub_sine.inc"
+#define POLI_SUB_MIN_INC 1947831u        /* 20 Hz at the assumed 44100: round(20 * 2^32 / 44100) */
+/* v1.3h PITCH ENV. Not on the original Polivoks (its two contours drive only the filter and the VCA; pitch
+   is moved only by the modulator). An optional enhancement like Bass Support and SUB: AMOUNT 0 = off and
+   the voice is bit-identical to v1.3g. Instant attack at each new note (gate off -> on; legato is not new),
+   then an exponential fall to the played pitch. Tables: poli_penv.inc (tools/gen_poli_penv.py). */
+#include "poli_penv.inc"
+static int32_t poli_penv_amt;            /* semitones -POLI_PENV_MAX..+POLI_PENV_MAX, 0 = off */
+static int32_t poli_penv_kb = 1006;      /* Q15 level kept per 256 samples (DECAY knob 0 = 5 ms) */
+static int32_t poli_penv_lv;             /* Q30 level: 1<<30 at a new note, falls to 0 */
 static uint8_t poli_arm_block;           /* panic: keys already down are not a new note */
 static int8_t poli_kb_oct;               /* keybed transpose -3..+2. Base note stays 65 (lowest key at -3 = note 29). */
 static poli_fcore_t poli_fc;
@@ -203,11 +264,13 @@ void polivoks_init(void)
     poli_up_a = 0;
     poli_fell_f = 0;
     poli_fell_a = 0;
-    poli_cut = 11556;
+    polivoks_cut_set(11556, 1);   /* v1.3m: (snap) */
     poli_res = 6000;
     poli_drv = 14000;
     poli_bass_on = 1;
     poli_bass_g = 32768;
+    poli_sub_lv = 0;
+    poli_sub_ph = 0;
     poli_arm_block = 0;
     poli_kb_oct = 0;
     poli_fcore_reset(&poli_fc);
@@ -245,6 +308,7 @@ static void poli_new_note(void)
     poli_vel_scale = 32768 - (int32_t)(((int64_t)poli_vel_amt * (127 - v) * 32768) / (127 * 127));
     poli_eg_amt_push();
     if (poli_lfo_restart) poli_lfo_rst = 1u;
+    poli_penv_lv = 1 << 30;              /* v1.3h PITCH ENV: retrigger, instant attack */
 }
 
 static void poli_recompute_gate(void)
@@ -274,6 +338,7 @@ void polivoks_panic(void)
     poli_held_note = 0;
     poli_arm_block = 1;
     poli_bend = 0;                      /* pitch back to centre */
+    poli_penv_lv = 0;                   /* v1.3h PITCH ENV: no swoop after panic */
     poli_suspend();
 }
 
@@ -549,6 +614,26 @@ void polivoks_set_output(int32_t level) { poli_out_lvl = poli_clamp(level, 0, 32
 void polivoks_set_bass_support(uint8_t on) { poli_bass_on = on ? 1u : 0u; }
 uint8_t polivoks_bass_support(void) { return poli_bass_on; }
 int32_t polivoks_bass_gain(void) { return poli_bass_g; }
+void polivoks_set_sub(int32_t level) { poli_sub_lv = poli_clamp(level, 0, POLI_SUB_MAX); }
+void polivoks_set_penv_amt(int32_t st) { poli_penv_amt = poli_clamp(st, -POLI_PENV_MAX, POLI_PENV_MAX); }
+void polivoks_set_penv_dec(int32_t knob) { poli_penv_kb = (int32_t)POLI_PENV_KB[poli_clamp(knob, 0, 127)]; }
+int32_t polivoks_penv_amt(void) { return poli_penv_amt; }
+int32_t polivoks_penv_level(void) { return poli_penv_lv; }
+
+/* PITCH ENV offset for one increment at level lv (Q30): base * (2^(amt*lv/12) - 1), with linear
+   interpolation between semitones. The raised increment is held at or under a quarter of the sample
+   rate (or the base when it is already higher), so the phase step cannot wrap. */
+static int32_t poli_penv_off(uint32_t base, int32_t lv)
+{
+    int32_t s = (poli_penv_amt * (lv >> 15)) >> 7;   /* 1/256 semitone, within +-24*256 */
+    int32_t k = (s >> 8) + 24, f = s & 255;
+    uint32_t m = POLI_PENV_ST_Q16[k]
+               + (((POLI_PENV_ST_Q16[k + 1] - POLI_PENV_ST_Q16[k]) * (uint32_t)f) >> 8);
+    uint64_t t = ((uint64_t)base * m) >> 16;
+    if (t > 0x40000000u) t = base > 0x40000000u ? base : 0x40000000u;
+    return (int32_t)((int64_t)t - (int64_t)base);
+}
+int32_t polivoks_sub(void) { return poli_sub_lv; }
 
 void polivoks_set_kb_oct(int oct)
 {
@@ -783,6 +868,23 @@ __attribute__((noinline)) void polivoks_render(int32_t *out, uint32_t n)
         /* MIDI pitch bend, once per block, both generators. */
         poli_apply_bend(&base1, &base2);
     }
+    /* v1.3h PITCH ENV: the level falls once per block; the two generator offsets are ramped per
+       sample from the block-start to the block-end value (no zipper steps). Off (amount 0): the
+       offsets and ramps stay 0, so the adds below change nothing. */
+    int32_t po1 = 0, po2 = 0, pd1 = 0, pd2 = 0;
+    if (poli_penv_lv && n) {
+        int32_t l0 = poli_penv_lv;
+        int64_t dl = ((((int64_t)l0 * (32768 - poli_penv_kb)) >> 15) * (int64_t)n) >> 8;
+        int32_t l1 = dl >= l0 ? 0 : l0 - (int32_t)dl;
+        if (l1 < (1 << 15)) l1 = 0;
+        if (poli_penv_amt) {
+            po1 = poli_penv_off(base1, l0);
+            pd1 = (poli_penv_off(base1, l1) - po1) / (int32_t)n;
+            po2 = poli_penv_off(base2, l0);
+            pd2 = (poli_penv_off(base2, l1) - po2) / (int32_t)n;
+        }
+        poli_penv_lv = l1;
+    }
     /* Key tracking is a per-block offset, not an inner-loop product.
        62% is (note-60)*212 cut units per semitone (4096 units = 1 octave of a).
        100% is *341. Pivot is MIDI C4 = 60. Duo uses n1 (the low key). */
@@ -804,6 +906,8 @@ __attribute__((noinline)) void polivoks_render(int32_t *out, uint32_t n)
     /* Amp VCA: fold velocity into the output-level scale once per block (depth 0),
        so the sample loop has no extra velocity work. */
     int32_t amp_g = (int32_t)(((int64_t)poli_vel_scale * poli_out_lvl) >> 15);
+    uint32_t phs = poli_sub_ph;                 /* v1.3f SUB, latched once per block */
+    int32_t subg = poli_sub_lv;
     for (i = 0; i < n; i++) {
         uint32_t lfo_inc = poli_lfo_inc;
         int32_t ns, ext, lfo_c, eg_c;
@@ -842,6 +946,15 @@ __attribute__((noinline)) void polivoks_render(int32_t *out, uint32_t n)
             inc1 = (uint32_t)ginc;
         } else
             ginc = (int32_t)inc1;
+        /* PITCH ENV after the LFO and after glide: glide keeps chasing the played note, the
+           envelope rides on top. The SUB and the VCO2 -> VCO1 FM below use these increments. */
+        inc1 += (uint32_t)po1;
+        inc2 += (uint32_t)po2;
+        po1 += pd1;
+        po2 += pd2;
+#ifdef POLI_INC_TAP
+        POLI_INC_TAP(inc1, inc2);        /* host tests only (test_penv.c); not defined in the firmware build */
+#endif
         s2 = poli_wave(ph2, shape2);
         ph2 += inc2;
         scale = 32768 + (int32_t)(((int64_t)s2 * poli_fm) >> 15);   /* VCO 2 -> VCO 1 */
@@ -902,6 +1015,16 @@ __attribute__((noinline)) void polivoks_render(int32_t *out, uint32_t n)
                     y = y_wet + (int32_t)(((int64_t)(y_sup - y_wet) * poli_bass_g) >> 15);
             }
         }
+        if (subg) {
+            /* v1.3f SUB: sine one octave below generator I's increment after glide, LFO and PITCH ENV (bend, tune,
+               footage and transpose are already in it; VCO2 FM is not). Under 20 Hz: generator I's octave.
+               Added here, after the filter and the bass-support blend, so a closed filter keeps the weight;
+               the amp envelope multiply below shapes and ends it. Off (0): nothing here runs. */
+            uint32_t si = inc1 >> 1;
+            if (si < POLI_SUB_MIN_INC) si = inc1;
+            y += (int32_t)(((int32_t)POLI_SUB_SINE[phs >> 22] * subg) >> 15);
+            phs += si;
+        }
         y = (int32_t)(((int64_t)y * ega) >> (15 + POLI_EGK));
         if (poli_mod_amp) {
             int32_t vm = 32768 + (int32_t)(((int64_t)lfo * poli_mod_amp) >> 15);
@@ -926,6 +1049,7 @@ __attribute__((noinline)) void polivoks_render(int32_t *out, uint32_t n)
     poli_lp = poli_fc.a3;
     poli_bp_st = poli_fc.a2;
     poli_sh = sh;
+    poli_sub_ph = phs;
     poli_glide_inc = ginc;
     poli_up_f = up_f;
     poli_up_a = up_a;

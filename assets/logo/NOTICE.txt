@@ -1,3 +1,8 @@
 hv_splash_b.png: the HanzVolt "HV" logo. Copyright (C) Hans Volt (HanzVolt). All rights reserved.
 NOT licensed under GPL-3.0; the GPL grants no right to it. Included with Hans's permission for the Polivoks
 FM-1 firmware (and FORM). See ../../ATTRIBUTION.txt.
+
+pvox_panel_splash.jpg and pvox_panel_splash_240.png: Hans Volt's photograph of the P-VOX panel,
+used as the post-boot splash (v1.3j). Copyright (C) Hans Volt (HanzVolt). All rights reserved.
+NOT licensed under GPL-3.0; the GPL grants no right to it. Included with Hans's permission for
+the P-Vox firmware. See ../../ATTRIBUTION.txt.

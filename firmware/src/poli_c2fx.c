@@ -63,6 +63,7 @@ static volatile uint32_t xf_mixed XT_KEEP;       /* halves mixed */
  * to the dry (delay / reverb only: as before); 0 = the wet REPLACES the dry (MIX mode: core 1 made the whole mix
  * from the dry it was given, one half late, so it can duck, gate, repeat, reverse, filter and clip all of it) */
 static volatile int32_t xf_keep XT_KEEP;
+static volatile uint8_t xf_jobs_hold XT_KEEP;   /* v1.3m (c2guard): main program: 1 = hand core 1 no job (flash write) */
 #define XF_LATE_HOLD 8u
 
 /* the lines (.pool: zero at power-on) */
@@ -216,7 +217,7 @@ XF_IN int32_t xf_c1_is_oh(int32_t inst)
     uint32_t si;
     if (inst == 5 || inst == 19) return 1;      /* DI_OH8, DI_OH9 */
     if (inst == xf_oh_now && inst >= 0) return 1;
-    if (inst >= (int32_t)XF_SMP_BASE && inst < (int32_t)(XF_SMP_BASE + XF_SMP_N)) {
+    if (inst >= (int32_t)XF_SMP_BASE && inst < (int32_t)(XF_SMP_BASE + XF_SMP_ALL)) {
         si = (uint32_t)inst - XF_SMP_BASE;
         return xf_smp_info[si].is_oh;
     }
@@ -227,7 +228,7 @@ XF_IN int32_t xf_c1_is_ch(int32_t inst)
 {
     uint32_t si;
     if (inst == 4 || inst == 18) return 1;      /* DI_CH8, DI_CH9 */
-    if (inst >= (int32_t)XF_SMP_BASE && inst < (int32_t)(XF_SMP_BASE + XF_SMP_N)) {
+    if (inst >= (int32_t)XF_SMP_BASE && inst < (int32_t)(XF_SMP_BASE + XF_SMP_ALL)) {
         si = (uint32_t)inst - XF_SMP_BASE;
         return xf_smp_info[si].is_ch;
     }
@@ -284,7 +285,7 @@ XF_C1 void xf_c1_drum_hit(uint32_t e)   /* (its own function in .c1_text: the hi
     int32_t lvl = (int32_t)vel * 258, best = 0x7FFFFFFF, kick = 0, send = 0;
     xf_dvoice_t *v = 0;
     const xf_patch_t *p = 0;
-    if (in >= XF_DI + XF_SMP_N) return;
+    if (in >= XF_DI + XF_SMP_ALL) return;      /* (v1.3k: the 8 user sounds too) */
     if (xf_c1_is_ch((int32_t)in)) {
         for (j = 0; j < XF_DV; j++)
             if (xf_c1_is_oh(xf_dv[j].inst)) xf_c1_kill(j);
@@ -816,6 +817,9 @@ static inline void xf_isr_mix(int32_t *o)
     int32_t m;
     if (!xf_run)
         return;
+    if (xf_jobs_hold)                    /* v1.3m: a flash erase / write is coming or running: no new job, no late count
+                                          * (the output is faded to 0 first: platform.c fl_c2_begin) */
+        return;
     if (!fm1_cpu1_idle()) {
         xf_late++;
         xf_late_run++;
@@ -874,20 +878,121 @@ void xf_core2_boot(void) { xf_init(); xf_c2 = XF_C2_OK; }
 #endif
 
 /* main program, every pass: a core 1 that stopped answering is held; the effects go dry (one core) */
+#ifndef PV_C2_RESTART
+#define PV_C2_RESTART 0                  /* v1.3m: 1 = restart core 2 after a fault or a hang, up to 3 times (built, OFF) */
+#endif
+static uint32_t xf_restarts XT_KEEP, xf_held_t4 XT_KEEP;
+static uint8_t xf_reported XT_KEEP;
 void xf_watch(void)
 {
     if (xf_c2 == XF_C2_OK && xf_late_run >= XF_LATE_HOLD) {
         xf_run = 0;
+#ifndef DINGHY_HOST
+        fm1_cpu1_hang_snapshot();        /* v1.3m: core 1's PC and state, when no fault was recorded */
+#endif
         fm1_cpu1_hold();
         xf_c2 = XF_C2_HELD;
+        xf_held_t4 = fm1_c1_ticks();
+        xf_reported = 0;
     }
 }
+
+/* v1.3m (c2guard): the record for the screen, once core 2 is held (device: hal fm1_c1_crash; host: none) */
+static void xf_report(void)
+{
+#ifndef DINGHY_HOST
+    xt_c2_rep_t r;
+    uint32_t i;
+    if (xf_reported || xf_c2 != XF_C2_HELD)
+        return;
+    xf_reported = 1;
+    r.kind = fm1_c1_crash.n ? 1u : fm1_c1_crash.held ? (fm1_c1_crash.hstate == 3u ? 2u : 3u) : 0u;
+    r.pc = fm1_c1_crash.n ? fm1_c1_crash.pc : fm1_c1_crash.hpc;
+    r.rets = fm1_c1_crash.rets; r.sp = fm1_c1_crash.sp; r.vec = fm1_c1_crash.vec;
+    r.dbg = fm1_c1_crash.dbg; r.emu = fm1_c1_crash.emu;
+    for (i = 0; i < 4u; i++) r.etm[i] = fm1_c1_crash.etm[i];
+    r.n = fm1_c1_crash.n; r.up_ms = fm1_c1_crash.up_ms; r.job = fm1_c1_crash.job;
+    r.fl = fm1_c1_crash.fl; r.fl_ago = fm1_c1_crash.fl_ago;
+    r.stack = fm1_cpu1_stack_used();
+    r.bad = fm1_cpu1_bad();
+    r.restarts = xf_restarts;
+    if (r.kind) xtra_set_c2_report(&r);
+#endif
+}
+
+#if PV_C2_RESTART && !defined(DINGHY_HOST)
+/* v1.3m: an automatic restart, 2 s after core 2 was held, at most 3 times since power-on; the first fault's record
+ * stays (fm1_c1_crash: first only). The effects' lines are emptied (a panic clear) before it is given work again */
+static void xf_restart(void)
+{
+    if (xf_c2 != XF_C2_HELD || xf_restarts >= 3u || fm1_c1_ticks() - xf_held_t4 < 24000u * 2000u)
+        return;
+    xf_restarts++;
+    fm1_guard_pc_open();
+    fm1_guard_unlock_top();                  /* (the start writes the entry word at the top of RAM) */
+    if (fm1_cpu1_start() == 0) {
+        xf_test_out = 0;
+        if (fm1_cpu1_run(xf_c1_selftest, 20261115u) && fm1_cpu1_wait() == 0 && xf_test_out == xf_lcg_ref(20261115u)) {
+            xf_late_run = 0;
+            xf_par.clear_req++;              /* the first job fades and empties every line */
+            xf_c2 = XF_C2_OK;
+        } else fm1_cpu1_hold();
+    }
+    fm1_guard_lock_top();
+    fm1_guard_enable(FM1_GUARD_PC);
+    if (xf_c2 != XF_C2_OK) xf_held_t4 = fm1_c1_ticks();
+    else xtra_set_c2_report(0);
+}
+#endif
+
+/* v1.3m (c2guard): around every flash erase / write (platform.c fl_c2_begin / fl_c2_end, after the output fade):
+ * core 0 hands core 1 no new job and waits until it has finished the one it has (it then waits in its RAM loop).
+ * One that does not finish in 8 ms is held, as xf_watch would. Returns 1 when the effects were running (the
+ * caller waits for one fresh wet half after resuming before it fades the output back in). */
+#ifdef DINGHY_HOST
+static void (*xf_host_poll)(void);       /* host tests: what "time passing" does while the guard waits */
+#endif
+int xf_flash_quiet(void)
+{
+    uint32_t t0 = fm1_c1_ticks(), k;
+    xf_jobs_hold = 1;
+    if (xf_c2 != XF_C2_OK)
+        return 0;
+    for (k = 0; !fm1_cpu1_idle(); k++) {
+#ifdef DINGHY_HOST
+        if (xf_host_poll) xf_host_poll(); else xf_host_finish();
+        if (k > 100000u) break;
+#else
+        if (fm1_c1_ticks() - t0 > 24000u * 8u) break;
+#endif
+    }
+    (void)t0;
+    if (!fm1_cpu1_idle()) {
+        xf_run = 0;
+#ifndef DINGHY_HOST
+        fm1_cpu1_hang_snapshot();
+#endif
+        fm1_cpu1_hold();
+        xf_c2 = XF_C2_HELD;
+        xf_held_t4 = fm1_c1_ticks();
+        xf_reported = 0;
+        return 0;
+    }
+    return xf_run;
+}
+void xf_flash_resume(void) { xf_jobs_hold = 0; }
+uint32_t xf_mixed_count(void) { return xf_mixed; }
+uint32_t xf_late_count(void) { return xf_late; }
 
 /* Core2-FxSeq: the second core's duties in the main program: hold it if it stopped answering, run the
  * hand-off while an added sound feature is on or its tail / a panic fade is still going */
 void xf_service(void)
 {
     xf_watch();
+    xf_report();
+#if PV_C2_RESTART && !defined(DINGHY_HOST)
+    xf_restart();
+#endif
     xtra_set_c2(xf_c2, xf_late);
     if (xf_c2 != XF_C2_OK)
         return;

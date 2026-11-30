@@ -103,10 +103,14 @@ int main(void)
     /* Encoder / CC still snap poli_cut on the same tick. */
     poli_nav_init();
     expect("cc_default_cut", poli_cut == poli_cut_of_knob(POLI_CUT_DEF_POS), "");
-    poli_nav_cc(74, 100);
-    expect("cc74_snaps", poli_cut == poli_cut_of_knob(100), "");
+    poli_nav_cc(74, 100);   /* v1.3m: CC 74 glides (~23 ms, 1-ms timer) to the value instead of a 7-bit step */
+    expect("cc74_glides", polivoks_cut_gliding() && polivoks_cut_goal() == poli_cut_of_knob(100)
+           && poli_cut == poli_cut_of_knob(POLI_CUT_DEF_POS), "starts at the old value");
+    polivoks_cut_settle();
+    expect("cc74_reaches", poli_cut == poli_cut_of_knob(100), "");
     poli_nav_cc(74, 0);
-    expect("cc74_zero_snaps", poli_cut == 0, "");
+    polivoks_cut_settle();
+    expect("cc74_zero_reaches", poli_cut == 0, "");
     /* reflect updates the UI pos only */
     {
         int32_t held = poli_cut;

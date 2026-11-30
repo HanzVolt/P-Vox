@@ -5,7 +5,7 @@
  *      the 8-slot 408-byte flash image and its checks, the page's place in the SEL walk.
  *   B. (v1.3c) The classic arpeggiator is gone: ARPEGGIO is followed straight by WANDER, the walk covers 14 windows,
  *      no CLASSIC label in EN or RU, MIDI clock / transport / panic still handled.
- *   C. The screen: FILTER EG plot and AMP EG plot with its moving dot, the 24-bar analyser band, the value-only
+ *   C. The screen: the FILTER and AMP EG oscilloscope (v1.3l; was the EG plots), the 24-bar analyser band, the value-only
  *      repaint (header not sent, same pixels as a full draw). */
 #include <stdio.h>
 #include <stdint.h>
@@ -98,7 +98,7 @@ static void render_ms(uint32_t ms)
 {
     static int32_t buf[2 * 256];
     uint32_t n = ms * 47u;   /* ~46.875 frames a ms */
-    while (n) { uint32_t k = n > 256u ? 256u : n; memset(buf, 0, sizeof buf); polivoks_render(buf, k); n -= k; }
+    while (n) { uint32_t k = n > 256u ? 256u : n; memset(buf, 0, sizeof buf); polivoks_render(buf, k); if (k == 256u) poli_scope_capture(buf); n -= k; }   /* v1.3l: as the audio interrupt */
 }
 
 int main(void)
@@ -292,12 +292,21 @@ int main(void)
         polivoks_ampenv_view(&ev);
         da = region_diff(a, b, y, y + h - 1);
         dc = region_diff(b, c, y, y + h - 1);
-        snprintf(d, sizeof d, "plot %dx%d at (%d,%d); dot moved: %d then %d px in the plot, %d outside", w, h, x, y, da, dc,
+        snprintf(d, sizeof d, "scope %dx%d at (%d,%d); a held key draws the output: %d then %d px changed in the box, %d outside", w, h, x, y, da, dc,
                  region_diff(a, c, 0, y - 1) + region_diff(a, c, y + h, 239));
-        expect("C_amp_dot", w >= 8 && h >= 8 && da > 0 && dc > 0 && region_diff(a, c, 0, y - 1) == 0, d);
+        expect("C_amp_scope", w >= 8 && h >= 8 && da > 0 && dc > 0 && region_diff(a, c, 0, y - 1) == 0, d);
         polivoks_panel(0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
         render_ms(3000);
         poli_ui_ampenv_poll(5000);
+        {   /* v1.3l: silence is a flat line: the trace colour sits only on the two middle rows of the box */
+            int mid = y + h / 2, xx, yy, other = 0, on = 0;
+            uint16_t tc = fb[(mid) * 240 + x + w / 2];
+            for (yy = y + 1; yy < y + h - 1; yy++)
+                for (xx = x + 1; xx < x + w - 1; xx++)
+                    if (fb[yy * 240 + xx] == tc) { if (yy == mid || yy == mid - 1) on++; else other++; }
+            snprintf(d, sizeof d, "key up, release over: flat line %d px on the middle rows, %d trace px elsewhere", on, other);
+            expect("C_amp_scope_silent", on >= 2 * (w - 2) - 2 && other == 0, d);
+        }
         polivoks_ampenv_view(&ev);
         expect("C_amp_idle", ev.stage == POLI_AMPENV_IDLE, "key up, release over: the envelope view is idle");
     }

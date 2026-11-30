@@ -232,12 +232,13 @@ int main(void)
     expect("hold_constant", SMK_SPEC_HOLD_MS == 1500, "");
     expect("update_40hz", SMK_SPEC_PERIOD_MS == 25, "");
 
-    /* Encoder / CC 74 snap and do not start the meter. */
+    /* Encoder / CC 74 do not start the meter. (v1.3m: they glide to the value, ~23 ms) */
     smk_spec_reset();
     poli_nav_init();
     held = poli_cut;
     poli_nav_cc(74, 100);
-    expect("cc74_still_snaps", poli_cut == poli_cut_of_knob(100) && poli_cut != held, "");
+    polivoks_cut_settle();
+    expect("cc74_reaches", poli_cut == poli_cut_of_knob(100) && poli_cut != held, "");
     expect("cc74_does_not_trigger_meter", smk_spec_active(5000) == 0, "");
 
     /* ---- pad taps still load presets while the meter is showing ---- */

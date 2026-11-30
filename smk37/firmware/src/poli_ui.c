@@ -70,7 +70,7 @@ static void probe_strip(int origin);
 
 enum { F_57 = 0, F_T16 = 1, F_T20 = 2, F_TN = 3 };
 enum { E_MARK, E_SUB, E_SEC, E_TAB, E_PT, E_LAB, E_VAL, E_SEG, E_KN, E_FLAB, E_FVAL, E_MSG,
-       E_PRE, E_PNAME, E_MNAME, E_PVAL, E_N };
+       E_PRE, E_PNAME, E_MNAME, E_PVAL, E_C2, E_N };   /* E_C2 (v1.3m): the core-2 panel, 5x7 not bold */
 typedef struct { uint8_t f, sc, bold; } sty_t;
 #define S57B {F_57, 1, 1}
 #define ST16 {F_T16, 1, 0}
@@ -78,7 +78,8 @@ typedef struct { uint8_t f, sc, bold; } sty_t;
 #define STN {F_TN, 1, 0}
 #define STN2 {F_TN, 2, 0}
 /*                             MARK  SUB   SEC   TAB   PT    LAB   VAL   SEG   KN    FLAB  FVAL  MSG   PRE  PNAME MNAME PVAL */
-static const sty_t STY[E_N] = {ST20, S57B, ST16, ST16, ST16, ST16, ST16, ST16, S57B, ST16, ST16, ST16, STN, STN2, STN, STN};
+static const sty_t STY[E_N] = {ST20, S57B, ST16, ST16, ST16, ST16, ST16, ST16, S57B, ST16, ST16, ST16, STN, STN2, STN, STN,
+                               {F_57, 1, 0}};
 #define FOOT_PITCH 60
 
 static const int8_t DIRX[32] = {
@@ -306,6 +307,12 @@ static void lfo_row(int x, int y, int which)
     hline(x + 38, y + 1, 4, which == 3 ? COL_OR : COL_DIM);
     line(x + 42, y + 1, x + 44, y + 5, which == 3 ? COL_OR : COL_DIM);
 }
+static void hex8(char *h, uint32_t v)
+{
+    uint32_t k;
+    for (k = 0; k < 8u; k++) h[k] = "0123456789ABCDEF"[(v >> (28u - 4u * k)) & 15u];
+    h[8] = 0;
+}
 static void put_i(char *d, int v)
 {
     char tmp[8];
@@ -514,6 +521,9 @@ static const char *slot_label(int kind)
     case SLOT_LFO_RST: return tr("RESTART", "СБРОС");
     case SLOT_LFO_SYNC: return tr("SYNC", "СИНХР.");
     case SLOT_VEL: return tr("VELOC.", "СИЛА");
+    case SLOT_SUB: return tr("SUB", "САБ");   /* v1.3f */
+    case SLOT_PENV_AMT: return tr("P.ENV", "ОГ.ТОН");    /* v1.3h PITCH ENV amount */
+    case SLOT_PENV_DEC: return tr("P.DECAY", "ЗАТ.ТОН"); /* v1.3h PITCH ENV decay */
     default: return "";
     }
 }
@@ -523,7 +533,7 @@ static const char *slot_str(int kind, int p)
 {
     if (kind == SLOT_LFO_RST) return p ? tr("ON", "ВКЛ") : tr("OFF", "ВЫКЛ");
     if (kind == SLOT_LFO_SYNC) return (p <= 0 || p > 9) ? tr("FREE", "СВОБ.") : SYNC_NAME[p];
-    if (kind == SLOT_VEL && p == 0) return tr("OFF", "ВЫКЛ");
+    if ((kind == SLOT_VEL || kind == SLOT_SUB || kind == SLOT_PENV_AMT) && p == 0) return tr("OFF", "ВЫКЛ");
     return 0;
 }
 static void slot_text(char *b, int kind, int p)
@@ -539,6 +549,7 @@ static void slot_text(char *b, int kind, int p)
         return;
     }
     if (kind == SLOT_DUO) { b[0] = p ? '2' : '1'; b[1] = 0; return; }
+    if (kind == SLOT_PENV_AMT && p > 0) { b[0] = '+'; put_i(b + 1, p); return; }   /* v1.3h: semitones, signed */
     put_i(b, p);
 }
 static const char *pv_action_short(int a)
@@ -630,7 +641,7 @@ static void footer(const poli_nav_view_t *v)
 }
 static void slot_no(char *d, int slot)   /* "08/63" */
 {
-    int n = slot + 1, tot = PV_NSLOT;
+    int n = slot + 1, tot = PV_NTOTAL;   /* v1.3f: + the DARK slots */
     d[0] = (char)('0' + n / 10); d[1] = (char)('0' + n % 10);
     d[2] = '/'; d[3] = (char)('0' + tot / 10); d[4] = (char)('0' + tot % 10); d[5] = 0;
 }
@@ -720,6 +731,18 @@ static void message(const poli_nav_view_t *v)
     case MSG_RESTORE: s = tr("FACTORY PATTERN", "ЗАВОДСКОЙ РИТМ"); break;
     case MSG_LOCK_ON: s = tr("LOCK ON", "ЗАМОК ВКЛ"); break;
     case MSG_LOCK_OFF: s = tr("LOCK OFF", "ЗАМОК ВЫКЛ"); break;
+    case MSG_USR_LOADED: case MSG_USR_PLAY: case MSG_USR_CLEARED: {   /* v1.3k drum swap: a sound from the flash page */
+        int k = xtra_usr_last();
+        const char *nm = xtra_usr_name(k);
+        char d[2] = { (char)('1' + k), 0 }, n[12];
+        if (nm) { int j; for (j = 0; j < 8 && nm[j]; j++) n[j] = nm[j]; n[j] = 0; }
+        else { cat(n, tr("USER ", "СВОЙ "), d); }
+        if (v->msg == MSG_USR_CLEARED) { cat(n, tr("USER ", "СВОЙ "), d); cat(pbuf, n, tr(" CLEARED", " ОЧИЩЕН")); }
+        else cat(pbuf, v->msg == MSG_USR_LOADED ? tr("LOADED ", "ЗАГРУЖЕН ") : tr("PLAY ", "ИГРА "), n);
+        s = pbuf;
+        break;
+    }
+    case MSG_USR_FAILED: s = tr("NOT LOADED", "НЕ ЗАГРУЖЕН"); break;
 #if BOARD_SMK37
     case MSG_PAD_SAVED: s = tr("PAD GROOVE SAVED", "ГРУВ СОХРАНЁН"); break;
     case MSG_PAD_EMPTY: s = tr("EMPTY SLOT", "ПУСТОЙ СЛОТ"); break;
@@ -865,6 +888,29 @@ static void draw_routing(const poli_nav_view_t *v)
     y += sh + 8;
     labeled_bar(y, lw, tr("GEN I", "ГЕН I"), v->slot_pos[0], 127);
     labeled_bar(y + row_h(), lw, tr("GEN II", "ГЕН II"), v->slot_pos[1], 127);
+    {   /* PITCH ENV (v1.3h), K3 amount (semitones, bar = size) and K4 decay. */
+        int amt = v->slot_pos[2], dec = v->slot_pos[3], vh = th(E_VAL) > 12 ? th(E_VAL) : 12;
+        int h = th(E_LAB) > vh ? th(E_LAB) : vh, i, pw;
+        const char *plab[2];
+        char a[8];
+        plab[0] = tr("AMT", "ГЛУБ.");
+        plab[1] = tr("DEC", "ЗАТУХ.");
+        pw = maxw(plab[0], plab[1], 0, 0);
+        y += 2 * row_h();
+        g_text(12, y, tr("PITCH ENV", "ОГИБ. ТОНА"), E_LAB, COL_DIM);
+        y += th(E_LAB) + 3;
+        for (i = 0; i < 2; i++, y += row_h()) {
+            int bx = 12 + pw + 6, bw = 228 - val_w() - 6 - bx;
+            if (i == 0) {
+                const char *o = slot_str(SLOT_PENV_AMT, amt);
+                if (o) { int k = 0; while (o[k] && k < 7) { a[k] = o[k]; k++; } a[k] = 0; }
+                else slot_text(a, SLOT_PENV_AMT, amt);
+            } else put_i(a, dec);
+            g_text(12, y + (h - th(E_LAB)) / 2, plab[i], E_LAB, COL_GRAY);
+            bar(bx, y + (h - 12) / 2, bw, 12, i ? dec : (amt < 0 ? -amt : amt), i ? 127 : POLI_PENV_MAX);
+            g_text_r(228, y + (h - th(E_VAL)) / 2, a, E_VAL, COL_CREAM);
+        }
+    }
 }
 static void draw_mixer(const poli_nav_view_t *v)
 {
@@ -908,6 +954,10 @@ static void onoff_window(const poli_nav_view_t *v, const char *title, const char
         y += row_h();
         g_text(16, y, tr("FILTER AND LEVEL", "ФИЛЬТР И УРОВЕНЬ"), E_LAB, COL_DIM);
         y += th(E_LAB) + 2;
+        if (v->slot_kind[2] == SLOT_SUB) {   /* v1.3f: K3 SUB, the sine one octave down (0 = off) */
+            labeled_bar(y, lw, tr("SUB", "САБ"), v->slot_pos[2], 127);
+            y += row_h() - 2;
+        }
     } else
         y += row_h() + 6;
     g_text(16, y, slab, E_LAB, COL_GRAY);
@@ -1001,8 +1051,7 @@ static void draw_save(void)
 enum { SMK_AMPENV_PERIOD_MS = 40, SMK_AMPENV_MAX_H = 64 };
 
 static uint32_t ampenv_last_ms;
-static int ampenv_last_stage, ampenv_last_rpt;
-static int32_t ampenv_last_level, ampenv_last_atk; /* last_atk holds the nav-pos signature */
+static int psc_shown_quiet[2];   /* [0] FILTER, [1] AMP EG: a flat line is on screen */
 
 /* Plot box under the AMP EG title, down to the panel bottom. The
  * analyser lives in the 52 px footer, so this can use the freed height.
@@ -1017,19 +1066,6 @@ static void ampenv_plot_rect(int *x, int *y, int *w, int *h)
     *y = top;
     *w = 216;
     *h = bh;
-}
-
-/* Plot shape from the steadied 7-bit nav positions. Knob 0 is visual
- * time 0 (vertical). Widths track the fader in a fixed window; the
- * stroke is the firmware one-pole RC contour. */
-static void env_plot_geom(int which, int x, int y, int w, int h, smk_ampenv_geom_t *g)
-{
-    int base = which ? SLOT_ATK_A : SLOT_ATK_F;
-    smk_ampenv_geom(poli_nav_pos(base + 0),
-                    poli_nav_pos(base + 1),
-                    poli_nav_pos(base + 2),
-                    poli_nav_pos(base + 3),
-                    x, y, w, h, g);
 }
 
 static void env_stroke_px(int x, int y, int xmin, int xmax, int ymin, int ymax)
@@ -1050,60 +1086,128 @@ static void env_stroke_col(int x, int y0, int y1, int xmin, int xmax, int ymin, 
         env_stroke_px(x, y, xmin, xmax, ymin, ymax);
 }
 
-/* RC contour, one 2 px stroke on every stage (including a vertical
- * release). Clipped to the inner plot box so a partial update cannot
- * touch the orange window frame. */
-static void env_paint_plot_at(int which, int x, int y, int w, int h,
-                              const poli_ampenv_view_t *ev)
+/* v1.3l: the oscilloscope. These two windows (AMP EG under its title, the FILTER page's box under the faders) show
+ * the synth's output as it plays, in place of the drawn envelope shape. The audio interrupt copies the output into
+ * psc_ring (poli_scope.h); everything here runs in the main loop. Rising zero-crossing trigger with hysteresis (half
+ * the peak), so a steady note stands still; the time span is two periods of the measured pitch (one for very low
+ * notes); silence is a flat line. Fixed height: full scale is +-16384 (the presets peak at 8,641..12,936). */
+#include "poli_scope.h"
+enum { PSC_FULL = 16384, PSC_QUIET = 48, PSC_MINSPAN = 24, PSC_FREE = 512 };
+static int16_t psc_snap[PSC_N] POLI_SCOPE_BSS;
+static struct { int n, quiet, start_q8, span, keep_span; } psc_fr POLI_SCOPE_BSS;
+
+/* the newest whole halves, oldest first; rows the interrupt rewrote during the copy are dropped */
+static void scope_prepare(void)
 {
-    smk_ampenv_geom_t g;
-    int xi, yi, px, py, dx, dy;
-    int xmin, xmax, ymin, ymax;
-    env_plot_geom(which, x, y, w, h, &g);
-    box(x, y, w, h, COL_DIM);
-    xmin = x + 1;
-    xmax = x + w - 2;
-    ymin = y + 1;
-    ymax = y + h - 2;
-    if (xmax < xmin) xmax = xmin;
-    if (ymax < ymin) ymax = ymin;
-    px = -1;
-    py = 0;
-    if (g.x_peak == g.x0)
-        env_stroke_col(g.x0, g.y_zero, g.y_peak, xmin, xmax, ymin, ymax);
-    if (g.x_sus0 == g.x_peak)
-        env_stroke_col(g.x_peak, g.y_peak, g.y_sus, xmin, xmax, ymin, ymax);
-    if (g.x_end == g.x_sus1)
-        env_stroke_col(g.x_sus1, g.y_sus, g.y_zero, xmin, xmax, ymin, ymax);
-    for (xi = g.x0; xi <= g.x_end; xi++) {
-        yi = smk_ampenv_y_at(&g, xi);
-        if (px >= 0)
-            env_stroke_col(xi, py, yi, xmin, xmax, ymin, ymax);
-        else
-            env_stroke_px(xi, yi, xmin, xmax, ymin, ymax);
-        px = xi;
-        py = yi;
+    uint32_t s1 = psc_seq, s2, r, k, torn;
+    int i, n, peak = 0, hy, armed = 0, nc = 0, per = 0, span, trig = -1;
+    int cr[48];
+    const int16_t *s;
+    for (r = 0; r < PSC_ROWS; r++) {
+        const int16_t *src = &psc_ring[((s1 + r) & (PSC_ROWS - 1u)) * PSC_ROW];
+        for (k = 0; k < PSC_ROW; k++) psc_snap[r * PSC_ROW + k] = src[k];
     }
-    if (ev && smk_ampenv_dot(&g, ev->stage, ev->level, &dx, &dy)) {
-        int dw = 5, dh = 5;
-        dx -= 2;
-        dy -= 2;
-        if (dx < xmin) { dw -= xmin - dx; dx = xmin; }
-        if (dy < ymin) { dh -= ymin - dy; dy = ymin; }
-        if (dx + dw - 1 > xmax) dw = xmax - dx + 1;
-        if (dy + dh - 1 > ymax) dh = ymax - dy + 1;
-        if (dw > 0 && dh > 0)
-            fill_rect(dx, dy, dw, dh, COL_CREAM);
+    s2 = psc_seq;
+    torn = s2 - s1;
+    if (torn >= PSC_ROWS) torn = PSC_ROWS - 1u;
+    s = psc_snap + torn * PSC_ROW;
+    n = (int)((PSC_ROWS - torn) * PSC_ROW);
+    psc_fr.n = n;
+    psc_fr.start_q8 = (int)(torn * PSC_ROW) << 8;
+    for (i = 0; i < n; i++) { int a = s[i] < 0 ? -s[i] : s[i]; if (a > peak) peak = a; }
+    psc_fr.quiet = peak < PSC_QUIET;
+    if (psc_fr.quiet) { psc_fr.span = n; psc_fr.keep_span = 0; return; }
+    hy = peak / 2;
+    for (i = 1; i < n; i++) {                   /* rising zero crossings, armed below -hy */
+        if (s[i] < -hy) armed = 1;
+        else if (armed && s[i - 1] < 0 && s[i] >= 0) {
+            int d = s[i] - s[i - 1];
+            int x = ((i - 1) << 8) + (d > 0 ? (-s[i - 1] * 256) / d : 0);
+            if (nc == (int)(sizeof cr / sizeof cr[0])) { for (k = 1; k < (uint32_t)nc; k++) cr[k - 1] = cr[k]; nc--; }
+            cr[nc++] = x;
+            armed = 0;
+        }
+    }
+    if (nc >= 2) {                              /* the period: median of the last (up to 7) intervals */
+        int iv[7], m = nc - 1 < 7 ? nc - 1 : 7, a, b, t;
+        for (a = 0; a < m; a++) iv[a] = cr[nc - m + a] - cr[nc - m + a - 1];
+        for (a = 1; a < m; a++) for (b = a; b > 0 && iv[b - 1] > iv[b]; b--) { t = iv[b]; iv[b] = iv[b - 1]; iv[b - 1] = t; }
+        per = (iv[m / 2] + 128) >> 8;
+    }
+    if (per >= 4) {
+        span = 2 * per;
+        if (span > n * 3 / 4) span = per;
+        if (span > n * 3 / 4) span = n * 3 / 4;
+        if (span < PSC_MINSPAN) span = PSC_MINSPAN;
+        if (psc_fr.keep_span > 0) {             /* hold the timebase through small pitch wobble (LFO, detune) */
+            int dv = span - psc_fr.keep_span;
+            if (dv < 0) dv = -dv;
+            if (dv * 16 < psc_fr.keep_span) span = psc_fr.keep_span;
+        }
+        psc_fr.keep_span = span;
+    } else {
+        span = n < PSC_FREE ? n : PSC_FREE;
+        psc_fr.keep_span = 0;
+    }
+    for (i = nc - 1; i >= 0; i--)               /* the newest crossing with a whole span after it */
+        if (cr[i] + (span << 8) <= ((n - 1) << 8)) { trig = cr[i]; break; }
+    if (trig < 0) trig = (n - 1 - span) << 8;
+    if (trig < 0) trig = 0;
+    psc_fr.start_q8 += trig;
+    psc_fr.span = span;
+}
+
+static int scope_y(int v, int mid, int amp)
+{
+    int y = mid - (v * amp) / PSC_FULL;
+    return y;
+}
+
+/* one frame into the box (the frame from scope_prepare): 2 px orange trace as the old plot, dotted centre line */
+static void scope_paint_at(int x, int y, int w, int h)
+{
+    int xmin = x + 1, xmax = x + w - 2, ymin = y + 1, ymax = y + h - 2;
+    int mid = y + h / 2, amp = h / 2 - 3, cols, c, py = mid, end;
+    box(x, y, w, h, COL_DIM);
+    if (xmax < xmin || ymax < ymin || amp < 2) return;
+    for (c = xmin + 1; c < xmax; c += 4) PSET(c, mid, COL_DIM);
+    cols = xmax - xmin + 1;
+    if (psc_fr.quiet) {
+        for (c = xmin; c <= xmax; c++) env_stroke_px(c, mid - 1, xmin, xmax, ymin, ymax);
+        return;
+    }
+    end = (PSC_N - 1) << 8;
+    for (c = 0; c < cols; c++) {
+        int p0 = psc_fr.start_q8 + (psc_fr.span * 256 / cols) * c + (psc_fr.span * 256 % cols) * c / cols;
+        int p1 = psc_fr.start_q8 + (psc_fr.span * 256 / cols) * (c + 1) + (psc_fr.span * 256 % cols) * (c + 1) / cols;
+        int y0, y1, ny;
+        if (p0 > end) p0 = end;
+        if (p1 > end) p1 = end;
+        if (p1 - p0 >= 512) {                   /* several values in this column: their min..max */
+            int i, lo = 32767, hi = -32768;
+            for (i = p0 >> 8; i <= (p1 >> 8) && i < PSC_N; i++) { if (psc_snap[i] < lo) lo = psc_snap[i]; if (psc_snap[i] > hi) hi = psc_snap[i]; }
+            y0 = scope_y(hi, mid, amp);
+            y1 = scope_y(lo, mid, amp);
+        } else {                                /* fewer: straight between neighbours */
+            int i = p0 >> 8, f = p0 & 255, v = psc_snap[i];
+            if (i + 1 < PSC_N) v += ((psc_snap[i + 1] - psc_snap[i]) * f) >> 8;
+            y0 = y1 = scope_y(v, mid, amp);
+        }
+        ny = p1 - p0 >= 512 ? scope_y(psc_snap[(p1 >> 8) < PSC_N ? (p1 >> 8) : PSC_N - 1], mid, amp) : y0;
+        if (c > 0) {                            /* join to the last column */
+            if (py < y0) y0 = py;
+            if (py > y1) y1 = py;
+        }
+        env_stroke_col(xmin + c, y0, y1, xmin, xmax, ymin, ymax);
+        py = ny;
     }
 }
 
 static void ampenv_paint_plot(void)
 {
     int x, y, w, h;
-    poli_ampenv_view_t ev;
     ampenv_plot_rect(&x, &y, &w, &h);
-    polivoks_ampenv_view(&ev);
-    env_paint_plot_at(1, x, y, w, h, &ev);
+    scope_paint_at(x, y, w, h);
 }
 
 
@@ -1196,6 +1300,15 @@ static const char *xtra_value(int w, int i, char *b)
 #endif
     if (w == XW_DSND) {
         if (i == 0) return XF_LANE_NAME[p];
+        if (i == 1 && p - 1 >= (int)XF_USR_BASE) {   /* a user sound from the flash page: its name (8 letters), or USER n - */
+            const char *nm = xtra_usr_name(p - 1 - (int)XF_USR_BASE);
+            char d[2] = { (char)('1' + p - 1 - (int)XF_USR_BASE), 0 };
+            int k;
+            if (!nm) { cat(b, tr("USER ", "СВОЙ "), d); cat(b, b, " -"); return b; }
+            for (k = 0; k < 8 && nm[k]; k++) b[k] = nm[k];
+            b[k] = 0;
+            return b;
+        }
         if (i == 1) return p == 0 ? tr("AUTO", "АВТО") : xtra_snd_name(p - 1);
         return "";
     }
@@ -1325,6 +1438,15 @@ static void xtra_status(const poli_nav_view_t *v, char *d)
     }
     if (xtra_c2() != 3) {
         cat(d, d, tr("CORE 2 OFF", "ЯДРО 2 НЕТ"));
+        if (xtra_c2() == 4 && xtra_c2_report()) {   /* v1.3i-fix (c2off): why it was held. F = core 1 faulted (its pc),
+                                 * B = wrong job reads, else H = it stopped answering inside a job (J) or while waiting (W).
+                                 * v1.3m: from the report (poli_c2fx.c xf_report); REVERB / DELAY show it in full */
+            const xt_c2_rep_t *r = xtra_c2_report();
+            char h[10];
+            if (r->kind == 1u) { hex8(h, r->pc); cat(d, d, " F"); cat(d, d, h); }
+            else cat(d, d, r->kind == 2u ? " HJ" : " HW");
+            if (r->bad) { put_i(n, (int)(r->bad > 9999u ? 9999u : r->bad)); cat(d, d, " B"); cat(d, d, n); }
+        }
         return;
     }
     {   /* "CORE 2 812US 14% L0": the longest job since the reset (TIMER4), as % of the 5805 us half, halves late */
@@ -1561,6 +1683,54 @@ static void draw_xtra_step(int y)
         }
     box(x0 + cur * cw - 2, gy + sel * rh - 1, cw + 2, rh + 1, COL_OR);   /* the cell K2 sets */
 }
+/* v1.3m (c2guard): REVERB / DELAY with core 2 held: why, in place of the bars (5x7 lines, not bold: the bold face fills Ж Ш Щ Ф; 9 px). The first fault's
+ * record (later ones are only counted); a hang has its PC only */
+static void c2_panel(int y, int ymax, const xt_c2_rep_t *r)
+{
+    char d[48], h[10], n[12];
+    int lh = th(E_C2) + 2;
+#define C2L(str) do { if (y + th(E_C2) <= ymax) g_text(12, y, (str), E_C2, COL_CREAM); y += lh; } while (0)
+    g_text(12, y, tr("CORE 2 OFF", "ЯДРО 2 НЕТ"), E_LAB, COL_OR);
+    y += th(E_LAB) + 3;
+    C2L(r->kind == 1u ? tr("FAULT", "СБОЙ") : r->kind == 2u ? tr("HUNG IN JOB", "ЗАВИС В ЗАДАЧЕ")
+                                                           : tr("HUNG WAITING", "ЗАВИС В ОЖИДАНИИ"));
+    hex8(h, r->pc); cat(d, "PC ", h);
+    if (r->kind == 1u) { hex8(h, r->rets); cat(d, d, "  RS "); cat(d, d, h); }
+    C2L(d);
+    if (r->kind == 1u) {
+        hex8(h, r->sp); cat(d, "SP ", h);
+        put_i(n, (int)(r->vec > 999u ? 999u : r->vec)); cat(d, d, tr("  VEC ", "  ВЕКТ ")); cat(d, d, n);
+        C2L(d);
+        hex8(h, r->dbg); cat(d, "DBG ", h); hex8(h, r->emu); cat(d, d, "  EMU "); cat(d, d, h);
+        C2L(d);
+        hex8(h, r->etm[0]); cat(d, "ETM ", h); hex8(h, r->etm[1]); cat(d, d, " "); cat(d, d, h);
+        C2L(d);
+        hex8(h, r->etm[2]); cat(d, "    ", h); hex8(h, r->etm[3]); cat(d, d, " "); cat(d, d, h);
+        C2L(d);
+        put_i(n, (int)(r->n > 9999u ? 9999u : r->n)); cat(d, tr("FAULTS ", "СБОЕВ "), n);
+        cat(d, d, tr("  JOB ", "  ЗАДАЧА "));
+    } else cat(d, tr("JOB ", "ЗАДАЧА "), "");
+    put_i(n, (int)(r->job & 0x7FFFFFFFu)); cat(d, d, n);
+    C2L(d);
+    put_i(n, (int)(r->up_ms / 1000u)); cat(d, tr("UP ", "ВРЕМЯ "), n); cat(d, d, tr(" S", " С"));
+    put_i(n, (int)r->stack); cat(d, d, tr("  STACK ", "  СТЕК ")); cat(d, d, n); cat(d, d, tr(" B", " Б"));
+    C2L(d);
+    if (r->fl) cat(d, tr("FLASH WRITING", "ФЛЕШ ЗАПИСЬ"), "");
+    else if (r->fl_ago == 0xFFFFFFFFu) cat(d, tr("FLASH NONE", "ФЛЕШ НЕТ"), "");
+    else {
+        put_i(n, (int)(r->fl_ago > 99999999u ? 99999999u : r->fl_ago));
+        cat(d, tr("FLASH ", "ФЛЕШ "), n); cat(d, d, tr(" MS BEFORE", " МС ДО"));
+    }
+    C2L(d);
+    d[0] = 0;
+    if (r->bad) { put_i(n, (int)(r->bad > 9999u ? 9999u : r->bad)); cat(d, tr("BAD READS ", "ОШИБОК ЧТЕНИЯ "), n); }
+    if (r->restarts) {
+        put_i(n, (int)r->restarts);
+        cat(d, d, d[0] ? "  " : ""); cat(d, d, tr("RESTARTS ", "ПЕРЕЗАПУСКОВ ")); cat(d, d, n);
+    }
+    if (d[0]) C2L(d);
+#undef C2L
+}
 static void draw_xtra(const poli_nav_view_t *v)
 {
     const char *sa = tr("OFF", "ВЫКЛ"), *sb = tr("ON", "ВКЛ");
@@ -1598,6 +1768,10 @@ static void draw_xtra(const poli_nav_view_t *v)
                                                    the dosimeter; no tag or disclaimer (Drum-Step: its row goes to the grid) */
         dosimeter(228, y);
         y += th(E_LAB) + 3;
+    }
+    if ((w == 3 || w == 4) && xtra_c2() == 4 && xtra_c2_report()) {   /* v1.3m: why core 2 is off, in full */
+        c2_panel(y, L_py1 - 3, xtra_c2_report());
+        return;
     }
     lw = maxw(xtra_label(w, 0), xtra_label(w, 1),
 #if BOARD_SMK37
@@ -1736,14 +1910,9 @@ static void draw_amp_eg(const poli_nav_view_t *v)
     segment(228 - 2 * sw - 4, y + (trh - sh) / 2, sw, sh, !v->switch_on, sa);
     segment(228 - sw, y + (trh - sh) / 2, sw, sh, v->switch_on, sb);
     CONT(5, L_py0 + 1, 230, L_py1 - L_py0 - 2);
+    scope_prepare();
     ampenv_paint_plot();
-}
-
-static int env_nav_sig(int which)
-{
-    int base = which ? SLOT_ATK_A : SLOT_ATK_F;
-    return (poli_nav_pos(base) << 21) ^ (poli_nav_pos(base + 1) << 14)
-         ^ (poli_nav_pos(base + 2) << 7) ^ poli_nav_pos(base + 3);
+    psc_shown_quiet[1] = psc_fr.quiet;
 }
 
 /* Every voice window uses this panel: 1 px orange frame at x=4 and
@@ -1808,26 +1977,19 @@ static void env_blit_plot(int y, int h, void (*paint)(void))
 void poli_ui_ampenv_poll(uint32_t now)
 {
     poli_nav_view_t v;
-    poli_ampenv_view_t ev;
-    int x, y, w, h, changed, sig;
+    int x, y, w, h;
     if (poli_preset_mode() == PV_MODE_SAVE)
         return;
     poli_nav_view(&v);
     if (v.xtra >= 0 || v.flat != 8)
-        return;                         /* merge: an EXTRAS window covers the AMP EG plot */
-    polivoks_ampenv_view(&ev);
-    sig = env_nav_sig(1);
-    changed = (ev.stage != ampenv_last_stage || ev.level != ampenv_last_level
-               || ev.rpt != ampenv_last_rpt || sig != (int)ampenv_last_atk);
-    if (!changed)
-        return;
+        return;                         /* merge: an EXTRAS window covers the AMP EG scope */
     if (ampenv_last_ms != 0u && now - ampenv_last_ms < (uint32_t)SMK_AMPENV_PERIOD_MS)
         return;
     ampenv_last_ms = now ? now : 1u;
-    ampenv_last_stage = ev.stage;
-    ampenv_last_level = ev.level;
-    ampenv_last_atk = sig;          /* reused as the nav-pos signature */
-    ampenv_last_rpt = ev.rpt;
+    scope_prepare();
+    if (psc_fr.quiet && psc_shown_quiet[1])
+        return;                         /* silence already on screen: no blit */
+    psc_shown_quiet[1] = psc_fr.quiet;
     layout();
     ampenv_plot_rect(&x, &y, &w, &h);
     if (w < 8 || h < 8)
@@ -1873,8 +2035,7 @@ void poli_ui_spectrum_poll(uint32_t now) { (void)now; }
 
 #if BOARD_SMK37
 static uint32_t filtenv_last_ms;
-static int filtenv_last_stage, filtenv_last_rpt, filtenv_last_kt, filtenv_last_depth;
-static int32_t filtenv_last_level, filtenv_last_sig;
+static int filtenv_last_kt, filtenv_last_depth;
 
 /* FILTER page (flat 5): full-width fader bars, filter-EG plot, and a
  * right-hand column of self-contained DEPTH / KEY rows beside the plot
@@ -1953,11 +2114,9 @@ static void filter_paint_readouts(const poli_nav_view_t *v, int y0)
 static void filtenv_paint_plot(void)
 {
     int x, y, w, h;
-    poli_ampenv_view_t ev;
     poli_nav_view_t nv;
     filter_page_geom(0, 0, &x, &y, &w, &h);
-    polivoks_filtenv_view(&ev);
-    env_paint_plot_at(0, x, y, w, h, &ev);
+    scope_paint_at(x, y, w, h);
     poli_nav_view(&nv);
     filter_paint_readouts(&nv, y + 4);
 }
@@ -1984,40 +2143,30 @@ static void draw_filter(const poli_nav_view_t *v)
     lw = maxw(lab[0], lab[1], lab[2], lab[3]);
     for (i = 0; i < 4; i++)
         labeled_bar(y + i * rh, lw, lab[i], v->slot_pos[i], 127);
-    {
-        poli_ampenv_view_t ev;
-        polivoks_filtenv_view(&ev);
-        env_paint_plot_at(0, px, py, pw, ph, &ev);
-    }
+    scope_prepare();
+    scope_paint_at(px, py, pw, ph);
+    psc_shown_quiet[0] = psc_fr.quiet;
     filter_paint_readouts(v, py + 4);
 }
 
 void poli_ui_filtenv_poll(uint32_t now)
 {
     poli_nav_view_t v;
-    poli_ampenv_view_t ev;
-    int x, y, w, h, changed, sig, depth, kt;
+    int x, y, w, h, depth, kt;
     if (poli_preset_mode() == PV_MODE_SAVE)
         return;
     poli_nav_view(&v);
     if (v.xtra >= 0 || v.flat != 5)
-        return;                         /* merge: an EXTRAS window covers the filter plot */
-    polivoks_filtenv_view(&ev);
-    sig = env_nav_sig(0);
-    depth = v.slot_pos[2];
-    kt = v.key_track;
-    changed = (ev.stage != filtenv_last_stage || ev.level != filtenv_last_level
-               || ev.rpt != filtenv_last_rpt || sig != (int)filtenv_last_sig
-               || depth != filtenv_last_depth || kt != filtenv_last_kt);
-    if (!changed)
-        return;
+        return;                         /* merge: an EXTRAS window covers the filter scope */
     if (filtenv_last_ms != 0u && now - filtenv_last_ms < (uint32_t)SMK_AMPENV_PERIOD_MS)
         return;
     filtenv_last_ms = now ? now : 1u;
-    filtenv_last_stage = ev.stage;
-    filtenv_last_level = ev.level;
-    filtenv_last_rpt = ev.rpt;
-    filtenv_last_sig = sig;
+    depth = v.slot_pos[2];
+    kt = v.key_track;
+    scope_prepare();
+    if (psc_fr.quiet && psc_shown_quiet[0] && depth == filtenv_last_depth && kt == filtenv_last_kt)
+        return;                         /* silence already on screen and the readouts unchanged: no blit */
+    psc_shown_quiet[0] = psc_fr.quiet;
     filtenv_last_depth = depth;
     filtenv_last_kt = kt;
     layout();
@@ -2025,7 +2174,7 @@ void poli_ui_filtenv_poll(uint32_t now)
     if (w < 8 || h < 8)
         return;
     env_blit_plot(y, h, filtenv_paint_plot);
-    /* Readouts sit beside the plot and are redrawn by filtenv_paint_plot
+    /* The DEPTH / KEY readouts sit beside the scope and are redrawn by filtenv_paint_plot
      * so this blit cannot blank them. */
 }
 #else

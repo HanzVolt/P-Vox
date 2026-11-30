@@ -209,20 +209,32 @@ static void fl_plain_window_init(void)
     __asm__ volatile("csync\n\tsti" ::: "memory");
 }
 
+/* v1.3m (c2guard): the app may wrap every erase / program in a guard (platform.c: the output faded out, the second
+ * core idle and given no work, then the reverse). Nested calls are the app's to count. Default: nothing (the loader) */
+#ifndef FL_C2_BEGIN
+#define FL_C2_BEGIN() ((void)0)
+#define FL_C2_END() ((void)0)
+#endif
+
 static inline uint32_t irq_save(void) { __asm__ volatile("cli" ::: "memory"); return 0; }
 static inline void irq_restore(uint32_t f) { (void)f; __asm__ volatile("csync\n\tsti" ::: "memory"); }
 
 static int fl_erase4k(uint32_t off, uint32_t *took_us)
 {
-    uint32_t f = irq_save();
-    int rc = FL_FAR(fl_erase4k_ram)(off, took_us);
+    uint32_t f;
+    int rc;
+    FL_C2_BEGIN();
+    f = irq_save();
+    rc = FL_FAR(fl_erase4k_ram)(off, took_us);
     irq_restore(f);
+    FL_C2_END();
     return rc;
 }
 
 static int fl_write(uint32_t off, const uint8_t *src_ram, uint32_t n)
 {
     uint32_t took;
+    FL_C2_BEGIN();
     while (n) {
         uint32_t chunk = 256u - (off & 0xFFu);
         int rc;
@@ -231,9 +243,10 @@ static int fl_write(uint32_t off, const uint8_t *src_ram, uint32_t n)
         f = irq_save();
         rc = FL_FAR(fl_prog_ram)(off, src_ram, chunk, &took);
         irq_restore(f);
-        if (rc) return rc;
+        if (rc) { FL_C2_END(); return rc; }
         off += chunk; src_ram += chunk; n -= chunk;
     }
+    FL_C2_END();
     return 0;
 }
 
