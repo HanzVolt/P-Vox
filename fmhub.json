@@ -1,5 +1,5 @@
 {
-  "what": "P-Vox for the M-VAVE FM-1: a Polivoks-style synth with a 64-step sequencer, ADSR amp envelope with its drawing and a live scope, and cutoff glide. To load your own drum sounds, open Polivoks-Flash-FM1-7869-v1.3n.html from the GitHub release in Chrome with the unit connected, and use Drum sounds.",
+  "what": "P-Vox for the M-VAVE FM-1: a Polivoks-style synth with a 64-step sequencer, ADSR amp envelope with its drawing and a live scope, and cutoff glide. To load your own drum sounds, open Polivoks-Flash-FM1-7869-v1.3p.html from the GitHub release in Chrome with the unit connected, and use Drum sounds.",
   "author": "Hans Volt",
   "kinds": [
     "synth"
@@ -7,11 +7,11 @@
   "image": "docs/card.png",
   "sounds": "own: boot voice is Hans Volt's own recording of the line Polivoks by Hans Volt; Hans-supplied licensed one-shot drum samples",
   "cheat": "https://raw.githubusercontent.com/HanzVolt/P-Vox/main/docs/P-Vox_User_Manual.pdf",
-  "editor": "https://github.com/HanzVolt/P-Vox/releases/download/v1.3n-7869-fm1/Polivoks-Flash-FM1-7869-v1.3n.html",
+  "editor": "https://github.com/HanzVolt/P-Vox/releases/download/v1.3p-7869-fm1/Polivoks-Flash-FM1-7869-v1.3p.html",
   "smk37": {
-    "what": "P-Vox on the SMK-37 Elite, with 37 velocity keys, a 64-step sequencer, ADSR amp envelope with its drawing and a live scope, and cutoff glide. To load your own drum sounds, open Polivoks-Flash-SMK37-Elite-900-v1.3o.html from the GitHub release in Chrome with the unit connected, and use Drum sounds.",
+    "what": "P-Vox on the SMK-37 Elite, with 37 velocity keys, a 64-step sequencer, ADSR amp envelope with its drawing and a live scope, and cutoff glide. To load your own drum sounds, open Polivoks-Flash-SMK37-Elite-900-v1.3p.html from the GitHub release in Chrome with the unit connected, and use Drum sounds.",
     "image": "docs/smk37-card.png",
-    "install": "https://github.com/HanzVolt/P-Vox/releases/download/v1.3o-smk37-900/Polivoks-Flash-SMK37-Elite-900-v1.3o.html",
+    "install": "https://github.com/HanzVolt/P-Vox/releases/download/v1.3p-smk37-900/Polivoks-Flash-SMK37-Elite-900-v1.3p.html",
     "guide": "https://raw.githubusercontent.com/HanzVolt/P-Vox/main/docs/P-Vox_User_Manual.pdf"
   }
 }
