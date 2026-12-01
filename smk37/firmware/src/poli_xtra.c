@@ -1632,6 +1632,16 @@ uint64_t xtra_keys_smk(uint64_t keys, const volatile uint8_t *vel, int kb_oct, u
         if (!keys) xt_off(&xt.prev_note);
         return 0;
     }
+    if (!xt.on[XW_ARP] && xt_tr_live()) {        /* Drums12-Transpose: Elite keys, same rule as xtra_keys */
+        if (pressed && !old) xt_chord();
+        for (k = XT_SMK_NK; k-- > 0u; )
+            if (pressed & ((uint64_t)1u << k)) { /* (two in one pass: the higher one) */
+                int note = XT_SMK_BASE + (int)k + kb_oct * 12;
+                xt_tr_set(note < 0 ? 0 : note > 126 ? 126 : note);
+                break;
+            }
+        return 0;
+    }
     if (!xt.on[XW_ARP]) { if (pressed && !old) xt_chord(); return keys; }
     for (k = 0; k < XT_SMK_NK; k++) {
         int note = XT_SMK_BASE + (int)k + kb_oct * 12;

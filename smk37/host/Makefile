@@ -9,7 +9,7 @@ SMKHDR := $(ROOT)/firmware/board_smk37
 
 .PHONY: test test-san clean
 
-test: $(OUT)/test_fcore $(OUT)/test_voice $(OUT)/test_nav $(OUT)/test_safety $(OUT)/test_env $(OUT)/test_tune $(OUT)/test_preset $(OUT)/test_fader_cut $(OUT)/test_fader_resp $(OUT)/test_pad_spectrum $(OUT)/test_fader_steady $(OUT)/test_legato $(OUT)/test_amp_env $(OUT)/test_adsr_plot $(OUT)/test_border $(OUT)/test_spectrum $(OUT)/test_bend $(OUT)/test_merge $(OUT)/test_padrec $(OUT)/test_drumstep $(OUT)/test_seq64 $(OUT)/test_playgen $(OUT)/test_drumsmp $(OUT)/test_arpsync $(OUT)/test_usbcin5 $(OUT)/test_usbcin5_ldr $(OUT)/test_seqcursor $(OUT)/test_sub $(OUT)/test_penv $(OUT)/test_seqmem $(OUT)/test_drumusr $(OUT)/test_c2guard $(OUT)/test_cutglide
+test: $(OUT)/test_fcore $(OUT)/test_voice $(OUT)/test_nav $(OUT)/test_safety $(OUT)/test_env $(OUT)/test_tune $(OUT)/test_preset $(OUT)/test_fader_cut $(OUT)/test_fader_resp $(OUT)/test_pad_spectrum $(OUT)/test_fader_steady $(OUT)/test_legato $(OUT)/test_amp_env $(OUT)/test_adsr_plot $(OUT)/test_border $(OUT)/test_spectrum $(OUT)/test_bend $(OUT)/test_merge $(OUT)/test_padrec $(OUT)/test_drumstep $(OUT)/test_seq64 $(OUT)/test_seq_tr $(OUT)/test_playgen $(OUT)/test_drumsmp $(OUT)/test_arpsync $(OUT)/test_usbcin5 $(OUT)/test_usbcin5_ldr $(OUT)/test_seqcursor $(OUT)/test_sub $(OUT)/test_penv $(OUT)/test_seqmem $(OUT)/test_drumusr $(OUT)/test_c2guard $(OUT)/test_cutglide
 	mkdir -p $(OUT)/wav $(OUT)/logs
 	$(OUT)/test_fcore $(OUT)/wav | tee $(OUT)/logs/test_fcore.log
 	$(OUT)/test_voice $(OUT)/wav | tee $(OUT)/logs/test_voice.log
@@ -32,6 +32,7 @@ test: $(OUT)/test_fcore $(OUT)/test_voice $(OUT)/test_nav $(OUT)/test_safety $(O
 	$(OUT)/test_padrec | tee $(OUT)/logs/test_padrec.log
 	$(OUT)/test_drumstep | tee $(OUT)/logs/test_drumstep.log
 	$(OUT)/test_seq64 | tee $(OUT)/logs/test_seq64.log
+	$(OUT)/test_seq_tr | tee $(OUT)/logs/test_seq_tr.log
 	$(OUT)/test_playgen | tee $(OUT)/logs/test_playgen.log
 	$(OUT)/test_drumsmp | tee $(OUT)/logs/test_drumsmp.log
 	$(OUT)/test_drumusr | tee $(OUT)/logs/test_drumusr.log
@@ -45,7 +46,7 @@ test: $(OUT)/test_fcore $(OUT)/test_voice $(OUT)/test_nav $(OUT)/test_safety $(O
 	$(OUT)/test_c2guard | tee $(OUT)/logs/test_c2guard.log
 	$(OUT)/test_cutglide | tee $(OUT)/logs/test_cutglide.log
 
-test-san: $(OUT)/test_fcore_san $(OUT)/test_voice_san $(OUT)/test_nav_san $(OUT)/test_safety_san $(OUT)/test_env_san $(OUT)/test_tune_san $(OUT)/test_preset_san $(OUT)/test_fader_cut_san $(OUT)/test_fader_resp_san $(OUT)/test_pad_spectrum_san $(OUT)/test_fader_steady_san $(OUT)/test_legato_san $(OUT)/test_amp_env_san $(OUT)/test_adsr_plot_san $(OUT)/test_border_san $(OUT)/test_spectrum_san $(OUT)/test_bend_san $(OUT)/test_merge_san $(OUT)/test_padrec_san $(OUT)/test_drumstep_san $(OUT)/test_seq64_san $(OUT)/test_playgen_san $(OUT)/test_playgen_asan $(OUT)/test_drumsmp_san $(OUT)/test_arpsync_san $(OUT)/test_usbcin5_san $(OUT)/test_usbcin5_ldr_san $(OUT)/test_seqcursor_san $(OUT)/test_sub_san $(OUT)/test_penv_san $(OUT)/test_seqmem_san $(OUT)/test_drumusr_san $(OUT)/test_c2guard_san $(OUT)/test_cutglide_san
+test-san: $(OUT)/test_fcore_san $(OUT)/test_voice_san $(OUT)/test_nav_san $(OUT)/test_safety_san $(OUT)/test_env_san $(OUT)/test_tune_san $(OUT)/test_preset_san $(OUT)/test_fader_cut_san $(OUT)/test_fader_resp_san $(OUT)/test_pad_spectrum_san $(OUT)/test_fader_steady_san $(OUT)/test_legato_san $(OUT)/test_amp_env_san $(OUT)/test_adsr_plot_san $(OUT)/test_border_san $(OUT)/test_spectrum_san $(OUT)/test_bend_san $(OUT)/test_merge_san $(OUT)/test_padrec_san $(OUT)/test_drumstep_san $(OUT)/test_seq64_san $(OUT)/test_seq_tr_san $(OUT)/test_playgen_san $(OUT)/test_playgen_asan $(OUT)/test_drumsmp_san $(OUT)/test_arpsync_san $(OUT)/test_usbcin5_san $(OUT)/test_usbcin5_ldr_san $(OUT)/test_seqcursor_san $(OUT)/test_sub_san $(OUT)/test_penv_san $(OUT)/test_seqmem_san $(OUT)/test_drumusr_san $(OUT)/test_c2guard_san $(OUT)/test_cutglide_san
 	mkdir -p $(OUT)/wav $(OUT)/logs
 	$(OUT)/test_fcore_san $(OUT)/wav | tee $(OUT)/logs/test_fcore_san.log
 	$(OUT)/test_voice_san $(OUT)/wav | tee $(OUT)/logs/test_voice_san.log
@@ -68,6 +69,7 @@ test-san: $(OUT)/test_fcore_san $(OUT)/test_voice_san $(OUT)/test_nav_san $(OUT)
 	$(OUT)/test_padrec_san | tee $(OUT)/logs/test_padrec_san.log
 	$(OUT)/test_drumstep_san | tee $(OUT)/logs/test_drumstep_san.log
 	$(OUT)/test_seq64_san | tee $(OUT)/logs/test_seq64_san.log
+	$(OUT)/test_seq_tr_san | tee $(OUT)/logs/test_seq_tr_san.log
 	$(OUT)/test_playgen_san | tee $(OUT)/logs/test_playgen_san.log
 	$(OUT)/test_playgen_asan | tee $(OUT)/logs/test_playgen_asan.log
 	$(OUT)/test_drumsmp_san | tee $(OUT)/logs/test_drumsmp_san.log
@@ -292,6 +294,16 @@ $(OUT)/test_seq64: $(SEQ64_DEPS)
 $(OUT)/test_seq64_san: $(SEQ64_DEPS)
 	mkdir -p $(OUT)
 	$(CC) $(SANCFLAGS) $(PADRECFLAGS) test_seq64.c -lm -o $@
+
+# v1.3o: Elite keybed sequencer transpose (same rule as FM-1 xtra_keys)
+SEQTR_DEPS := test_seq_tr.c $(FW)/poli_nav.c $(FW)/poli_xtra.c $(FW)/poli_padrec.inc $(FW)/polivoks_limited.c
+$(OUT)/test_seq_tr: $(SEQTR_DEPS)
+	mkdir -p $(OUT)
+	$(CC) $(HOSTCFLAGS) $(PADRECFLAGS) test_seq_tr.c -lm -o $@
+$(OUT)/test_seq_tr_san: $(SEQTR_DEPS)
+	mkdir -p $(OUT)
+	$(CC) $(SANCFLAGS) $(PADRECFLAGS) test_seq_tr.c -lm -o $@
+
 
 # PLAY GEN (24 Nov 2026): DRUM STEP K7, a fresh random loop on every PLAY, USER untouched
 PLAYGEN_DEPS := test_playgen.c $(FW)/poli_nav.c $(FW)/poli_xtra.c $(FW)/poli_padrec.inc $(FW)/polivoks_limited.c
