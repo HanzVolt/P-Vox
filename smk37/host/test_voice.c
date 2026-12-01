@@ -226,6 +226,9 @@ int main(int argc, char **argv)
            all_equal(a, 4096, 12345) && ega2 == 0 && poli_rep_a == 1,
            "latch set, no gate");
     polivoks_panel(1u << 0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
+    /* v1.3p: sustain is the repeat valley. Default 14000 would not fall below 4000.
+       Set S=0 so this check still asks for a full 0-to-peak triangle while held. */
+    polivoks_set_adsr_q(1, POLI_EG_CA0, POLI_EG_CD0, 0, POLI_EG_CR0);
     {
         int32_t lo = 28000, hi = 0;
         for (i = 0; i < 700; i++) {

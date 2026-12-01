@@ -8,13 +8,14 @@ OUT ?= ../build/host-tests
 
 .PHONY: test test-san clean
 
-test: $(OUT)/test_fcore $(OUT)/test_voice $(OUT)/test_nav $(OUT)/test_safety $(OUT)/test_env $(OUT)/test_tune $(OUT)/test_preset $(OUT)/test_drumstep $(OUT)/test_seq64 $(OUT)/test_padrec $(OUT)/test_amp_env $(OUT)/test_adsr_plot $(OUT)/test_spectrum $(OUT)/test_parity $(OUT)/test_playgen $(OUT)/test_drumsmp $(OUT)/test_arpsync $(OUT)/test_usbcin5 $(OUT)/test_usbcin5_ldr $(OUT)/test_seqcursor $(OUT)/test_sub $(OUT)/test_penv $(OUT)/test_seqmem $(OUT)/test_drumusr $(OUT)/test_c2guard $(OUT)/test_cutglide
+test: $(OUT)/test_fcore $(OUT)/test_voice $(OUT)/test_nav $(OUT)/test_safety $(OUT)/test_env $(OUT)/test_rpt_eg $(OUT)/test_tune $(OUT)/test_preset $(OUT)/test_drumstep $(OUT)/test_seq64 $(OUT)/test_padrec $(OUT)/test_amp_env $(OUT)/test_adsr_plot $(OUT)/test_spectrum $(OUT)/test_parity $(OUT)/test_playgen $(OUT)/test_drumsmp $(OUT)/test_arpsync $(OUT)/test_usbcin5 $(OUT)/test_usbcin5_ldr $(OUT)/test_seqcursor $(OUT)/test_sub $(OUT)/test_penv $(OUT)/test_seqmem $(OUT)/test_drumusr $(OUT)/test_c2guard $(OUT)/test_cutglide
 	mkdir -p $(OUT)/wav $(OUT)/logs
 	$(OUT)/test_fcore $(OUT)/wav | tee $(OUT)/logs/test_fcore.log
 	$(OUT)/test_voice $(OUT)/wav | tee $(OUT)/logs/test_voice.log
 	$(OUT)/test_nav | tee $(OUT)/logs/test_nav.log
 	$(OUT)/test_safety | tee $(OUT)/logs/test_safety.log
 	$(OUT)/test_env | tee $(OUT)/logs/test_env.log
+	$(OUT)/test_rpt_eg | tee $(OUT)/logs/test_rpt_eg.log
 	$(OUT)/test_tune | tee $(OUT)/logs/test_tune.log
 	$(OUT)/test_preset | tee $(OUT)/logs/test_preset.log
 	$(OUT)/test_drumstep | tee $(OUT)/logs/test_drumstep.log
@@ -37,13 +38,14 @@ test: $(OUT)/test_fcore $(OUT)/test_voice $(OUT)/test_nav $(OUT)/test_safety $(O
 	$(OUT)/test_c2guard | tee $(OUT)/logs/test_c2guard.log
 	$(OUT)/test_cutglide | tee $(OUT)/logs/test_cutglide.log
 
-test-san: $(OUT)/test_fcore_san $(OUT)/test_voice_san $(OUT)/test_nav_san $(OUT)/test_safety_san $(OUT)/test_env_san $(OUT)/test_tune_san $(OUT)/test_preset_san $(OUT)/test_drumstep_san $(OUT)/test_seq64_san $(OUT)/test_padrec_san $(OUT)/test_amp_env_san $(OUT)/test_adsr_plot_san $(OUT)/test_spectrum_san $(OUT)/test_parity_san $(OUT)/test_playgen_san $(OUT)/test_playgen_asan $(OUT)/test_drumsmp_san $(OUT)/test_arpsync_san $(OUT)/test_usbcin5_san $(OUT)/test_usbcin5_ldr_san $(OUT)/test_seqcursor_san $(OUT)/test_sub_san $(OUT)/test_penv_san $(OUT)/test_seqmem_san $(OUT)/test_drumusr_san $(OUT)/test_c2guard_san $(OUT)/test_cutglide_san
+test-san: $(OUT)/test_fcore_san $(OUT)/test_voice_san $(OUT)/test_nav_san $(OUT)/test_safety_san $(OUT)/test_env_san $(OUT)/test_rpt_eg_san $(OUT)/test_tune_san $(OUT)/test_preset_san $(OUT)/test_drumstep_san $(OUT)/test_seq64_san $(OUT)/test_padrec_san $(OUT)/test_amp_env_san $(OUT)/test_adsr_plot_san $(OUT)/test_spectrum_san $(OUT)/test_parity_san $(OUT)/test_playgen_san $(OUT)/test_playgen_asan $(OUT)/test_drumsmp_san $(OUT)/test_arpsync_san $(OUT)/test_usbcin5_san $(OUT)/test_usbcin5_ldr_san $(OUT)/test_seqcursor_san $(OUT)/test_sub_san $(OUT)/test_penv_san $(OUT)/test_seqmem_san $(OUT)/test_drumusr_san $(OUT)/test_c2guard_san $(OUT)/test_cutglide_san
 	mkdir -p $(OUT)/wav $(OUT)/logs
 	$(OUT)/test_fcore_san $(OUT)/wav | tee $(OUT)/logs/test_fcore_san.log
 	$(OUT)/test_voice_san $(OUT)/wav | tee $(OUT)/logs/test_voice_san.log
 	$(OUT)/test_nav_san | tee $(OUT)/logs/test_nav_san.log
 	$(OUT)/test_safety_san | tee $(OUT)/logs/test_safety_san.log
 	$(OUT)/test_env_san | tee $(OUT)/logs/test_env_san.log
+	$(OUT)/test_rpt_eg_san | tee $(OUT)/logs/test_rpt_eg_san.log
 	$(OUT)/test_tune_san | tee $(OUT)/logs/test_tune_san.log
 	$(OUT)/test_preset_san | tee $(OUT)/logs/test_preset_san.log
 	$(OUT)/test_drumstep_san | tee $(OUT)/logs/test_drumstep_san.log
@@ -106,6 +108,15 @@ $(OUT)/test_env: test_env.c $(FW)/poli_nav.c $(FW)/poli_nav.h $(FW)/polivoks_lim
 $(OUT)/test_env_san: test_env.c $(FW)/poli_nav.c $(FW)/polivoks_limited.c
 	mkdir -p $(OUT)
 	$(CC) $(SANCFLAGS) test_env.c -lm -o $@
+
+$(OUT)/test_rpt_eg: test_rpt_eg.c $(FW)/poli_nav.c $(FW)/poli_nav.h $(FW)/polivoks_limited.c
+	mkdir -p $(OUT)
+	$(CC) $(HOSTCFLAGS) test_rpt_eg.c -lm -o $@
+
+$(OUT)/test_rpt_eg_san: test_rpt_eg.c $(FW)/poli_nav.c $(FW)/polivoks_limited.c
+	mkdir -p $(OUT)
+	$(CC) $(SANCFLAGS) test_rpt_eg.c -lm -o $@
+
 
 $(OUT)/test_tune: test_tune.c $(FW)/poli_nav.c $(FW)/polivoks_limited.c
 	mkdir -p $(OUT)

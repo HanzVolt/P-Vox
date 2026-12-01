@@ -676,12 +676,40 @@ static int32_t poli_eg(int32_t env, uint8_t repeat, uint8_t *up, uint8_t *fell,
        does not keep sounding after the key. The latch itself stays, and the
        next held note cycles again. Panic clears the latch separately. */
     if (repeat && poli_gate) {
+        /* v1.3p: the panel Attack/Decay/Sustain knobs shape the cycle.
+           Rise uses the same RC attack as a one-shot (peak 26000). Fall uses
+           the same RC decay, down to Sustain (0 is a full 0-to-peak triangle,
+           as on the original with ПЬЕДЕСТАЛ at 0). Sustain at or above the
+           peak holds the peak (ЗАТУХАНИЕ has no effect, as on the original).
+           Release is not used while the key is held; key-off takes the
+           release path below. The previous 180/90 steps ignored the knobs. */
+        int32_t peak = 26000 << POLI_EGK;
+        int32_t floor = sus;
+        int32_t tgt, c;
+        if (floor < 0) floor = 0;
+        if (floor >= peak) {
+            if (env < peak) {
+                tgt = POLI_EG_OVER << POLI_EGK;
+                c = atk;
+                env += (int32_t)(((int64_t)(tgt - env) * c) >> 24);
+                if (env >= peak) env = peak;
+            } else
+                env = peak;
+            *fell = 1u;
+            return env;
+        }
+        if (env <= floor)
+            *up = 1u;
         if (*up) {
-            env += 180 << POLI_EGK;
-            if (env >= (28000 << POLI_EGK)) { env = 28000 << POLI_EGK; *up = 0u; }
+            tgt = POLI_EG_OVER << POLI_EGK;
+            c = atk;
+            env += (int32_t)(((int64_t)(tgt - env) * c) >> 24);
+            if (env >= peak) { env = peak; *up = 0u; }
         } else {
-            env -= 90 << POLI_EGK;
-            if (env <= 0) { env = 0; *up = 1u; }
+            tgt = (floor <= 0) ? -(POLI_EG_REL_T << POLI_EGK) : floor;
+            c = dec;
+            env += (int32_t)(((int64_t)(tgt - env) * c) >> 24);
+            if (env <= floor) { env = floor; *up = 1u; }
         }
         *fell = 1u;
         return env;

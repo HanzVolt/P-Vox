@@ -298,6 +298,11 @@ int main(void)
         snprintf(line, sizeof line, "amp %d filt %d latch %u %u", ega, ega2, poli_rep_a, poli_rep_f);
         expect("repeat_rel0_releases", ega == 0 && ega2 == 0 && poli_rep_a == 1 && poli_rep_f == 1, line);
     }
+    /* Drain the sub-level Q15 tail (the integer EG is already 0; about 3 ms
+       more reaches exact 0). The cycle's level at key-off is different in
+       v1.3p, so that tail can finish during this silence check instead of
+       inside the last 512-sample wait. The latch must still not restart. */
+    render_add(onb, 256);
     render_dirty(onb, 300, 12345);
     expect("repeat_rel0_does_not_restart", all_equal(onb, 600, 12345), "latch without a key");
 
