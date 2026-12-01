@@ -280,6 +280,29 @@ int main(int argc, char **argv)
             fail++;
     }
 
+    /* v1.3n: the AMP EG page shows ATTACK / DECAY / SUSTAIN / RELEASE with values and the envelope shape beside the
+     * scope; turning a value changes its row and the shape. */
+    {
+        static uint16_t e0[240 * 240];
+        int sx, sy, sw, sh, xi, yi, dbar = 0, dshape = 0, ry0;
+        set_adsr(20, 32, 64, 10);
+        full_draw();
+        for (yi = 0; yi < 240; yi++) for (xi = 0; xi < 240; xi++) e0[yi * 240 + xi] = pix(xi, yi);
+        set_adsr(20, 32, 64, 90);
+        full_draw();
+        layout();
+        ampenv_shape_rect(&sx, &sy, &sw, &sh);
+        ry0 = L_py0 + 4 + title_row_h();
+        for (yi = ry0; yi < sy; yi++) for (xi = 0; xi < 240; xi++) if (pix(xi, yi) != e0[yi * 240 + xi]) dbar++;
+        for (yi = sy; yi < sy + sh; yi++) for (xi = sx; xi < sx + sw; xi++) if (pix(xi, yi) != e0[yi * 240 + xi]) dshape++;
+        if (dbar > 0 && dshape > 0)
+            printf("PASS amp_adsr_values_and_shape  RELEASE 10 -> 90: value rows %d px, shape %d px changed\n", dbar, dshape);
+        else {
+            printf("FAIL amp_adsr_values_and_shape  value rows %d px, shape %d px\n", dbar, dshape);
+            fail++;
+        }
+    }
+
     /* ---- FILTER: same, including DEPTH (contour) and KEY unchanged ---- */
     poli_nav_section(NAV_SEC_FX);
     set_adsr(0, 32, 64, 4);

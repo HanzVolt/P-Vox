@@ -912,6 +912,11 @@ static void draw_routing(const poli_nav_view_t *v)
         }
     }
 }
+#if BOARD_SMK37
+static void scope_fill_below(int flat, int y);   /* v1.3n: the scope under a window's controls, if it fits */
+#else
+#define scope_fill_below(f, y) ((void)0)
+#endif
 static void draw_mixer(const poli_nav_view_t *v)
 {
     int y = L_py0 + 6, lw = maxw(tr("GEN I", "ГЕН I"), tr("GEN II", "ГЕН II"), tr("NOISE", "ШУМ"), 0);
@@ -922,6 +927,7 @@ static void draw_mixer(const poli_nav_view_t *v)
     labeled_bar(y, lw, tr("GEN II", "ГЕН II"), v->slot_pos[1], 127); y += row_h();
     labeled_bar(y, lw, tr("NOISE", "ШУМ"), v->slot_pos[2], 127); y += row_h();
     g_text(12, y + 2, tr("EXT  NO JACK", "ВНЕШ. НЕТ ВХОДА"), E_LAB, COL_DIM);
+    scope_fill_below(v->flat, y + 2 + th(E_LAB) + 6);
 }
 static void bar_window(const poli_nav_view_t *v, const char *title, const char *sa, const char *sb,
                        const char *l0, const char *l1, const char *l2, const char *l3)
@@ -964,6 +970,7 @@ static void onoff_window(const poli_nav_view_t *v, const char *title, const char
     y += th(E_LAB) + 4;
     segment(16, y, 96, sh + 2, v->switch_on, tr("ON", "ВКЛ"));
     segment(120, y, 96, sh + 2, !v->switch_on, tr("OFF", "ВЫКЛ"));
+    scope_fill_below(v->flat, y + sh + 2 + 6);
 }
 static void draw_midi(const poli_nav_view_t *v)
 {
@@ -1052,21 +1059,6 @@ enum { SMK_AMPENV_PERIOD_MS = 40, SMK_AMPENV_MAX_H = 64 };
 
 static uint32_t ampenv_last_ms;
 static int psc_shown_quiet[2];   /* [0] FILTER, [1] AMP EG: a flat line is on screen */
-
-/* Plot box under the AMP EG title, down to the panel bottom. The
- * analyser lives in the 52 px footer, so this can use the freed height.
- * Partial redraws blit in CV_MAX-sized strips when h is taller than one canvas. */
-static void ampenv_plot_rect(int *x, int *y, int *w, int *h)
-{
-    int ty = L_py0 + 4, trh = title_row_h();
-    int top = ty + trh + 4;
-    int bh = (L_py1 - 4) - top;
-    if (bh < 16) bh = 16;
-    *x = 12;
-    *y = top;
-    *w = 216;
-    *h = bh;
-}
 
 static void env_stroke_px(int x, int y, int xmin, int xmax, int ymin, int ymax)
 {
@@ -1202,13 +1194,145 @@ static void scope_paint_at(int x, int y, int w, int h)
         py = ny;
     }
 }
+#if BOARD_SMK37
 
+/* v1.3n: the envelope shape again (as v1.3k: from the 7-bit knob positions, the firmware's RC contour, the moving dot
+ * from the live engine stage), now beside the scope on the AMP EG page. */
+static void env_plot_geom(int which, int x, int y, int w, int h, smk_ampenv_geom_t *g)
+{
+    int base = which ? SLOT_ATK_A : SLOT_ATK_F;
+    smk_ampenv_geom(poli_nav_pos(base + 0), poli_nav_pos(base + 1), poli_nav_pos(base + 2), poli_nav_pos(base + 3),
+                    x, y, w, h, g);
+}
+static void env_paint_plot_at(int which, int x, int y, int w, int h, const poli_ampenv_view_t *ev)
+{
+    smk_ampenv_geom_t g;
+    int xi, yi, px, py, dx, dy;
+    int xmin, xmax, ymin, ymax;
+    env_plot_geom(which, x, y, w, h, &g);
+    box(x, y, w, h, COL_DIM);
+    xmin = x + 1;
+    xmax = x + w - 2;
+    ymin = y + 1;
+    ymax = y + h - 2;
+    if (xmax < xmin) xmax = xmin;
+    if (ymax < ymin) ymax = ymin;
+    px = -1;
+    py = 0;
+    if (g.x_peak == g.x0)
+        env_stroke_col(g.x0, g.y_zero, g.y_peak, xmin, xmax, ymin, ymax);
+    if (g.x_sus0 == g.x_peak)
+        env_stroke_col(g.x_peak, g.y_peak, g.y_sus, xmin, xmax, ymin, ymax);
+    if (g.x_end == g.x_sus1)
+        env_stroke_col(g.x_sus1, g.y_sus, g.y_zero, xmin, xmax, ymin, ymax);
+    for (xi = g.x0; xi <= g.x_end; xi++) {
+        yi = smk_ampenv_y_at(&g, xi);
+        if (px >= 0)
+            env_stroke_col(xi, py, yi, xmin, xmax, ymin, ymax);
+        else
+            env_stroke_px(xi, yi, xmin, xmax, ymin, ymax);
+        px = xi;
+        py = yi;
+    }
+    if (ev && smk_ampenv_dot(&g, ev->stage, ev->level, &dx, &dy)) {
+        int dw = 5, dh = 5;
+        dx -= 2;
+        dy -= 2;
+        if (dx < xmin) { dw -= xmin - dx; dx = xmin; }
+        if (dy < ymin) { dh -= ymin - dy; dy = ymin; }
+        if (dx + dw - 1 > xmax) dw = xmax - dx + 1;
+        if (dy + dh - 1 > ymax) dh = ymax - dy + 1;
+        if (dw > 0 && dh > 0)
+            fill_rect(dx, dy, dw, dh, COL_CREAM);
+    }
+}
+
+/* The scope box of the window on screen (h 0: none). Set by the page's draw; the poll redraws only this box. */
+enum { PSC_WIN_MIN_H = 24, AMP_BOX_W = 106 };
+static struct { int flat, x, y, w, h; } psc_win POLI_SCOPE_BSS;
+static void filter_page_geom(int *bar_y, int *rh, int *px, int *py, int *pw, int *ph);
+
+/* AMP EG lower row: the envelope shape on the left, the scope on the right, same height */
+static void amp_boxes(int *bar_y, int *rh, int *y, int *h)
+{
+    filter_page_geom(bar_y, rh, 0, y, 0, h);
+}
+/* the AMP EG scope box and shape box (also used by the host tests) */
+static __attribute__((unused)) void ampenv_plot_rect(int *x, int *y, int *w, int *h)
+{
+    amp_boxes(0, 0, y, h);
+    *x = 228 - AMP_BOX_W;
+    *w = AMP_BOX_W;
+}
+static __attribute__((unused)) void ampenv_shape_rect(int *x, int *y, int *w, int *h)
+{
+    amp_boxes(0, 0, y, h);
+    *x = 12;
+    *w = AMP_BOX_W;
+}
 static void ampenv_paint_plot(void)
 {
-    int x, y, w, h;
-    ampenv_plot_rect(&x, &y, &w, &h);
-    scope_paint_at(x, y, w, h);
+    int y, h;
+    poli_ampenv_view_t ev;
+    amp_boxes(0, 0, &y, &h);
+    polivoks_ampenv_view(&ev);
+    env_paint_plot_at(1, 12, y, AMP_BOX_W, h, &ev);
+    scope_paint_at(228 - AMP_BOX_W, y, AMP_BOX_W, h);
 }
+static void scope_paint_win(void)
+{
+    scope_paint_at(psc_win.x, psc_win.y, psc_win.w, psc_win.h);
+}
+static void scope_window(int flat, int x, int y, int w, int h)
+{
+    psc_win.flat = flat;
+    psc_win.x = x;
+    psc_win.y = y;
+    psc_win.w = w;
+    psc_win.h = h;
+    scope_prepare();
+    if (flat == 8) ampenv_paint_plot();
+    else scope_paint_win();
+    psc_shown_quiet[1] = psc_fr.quiet;
+}
+/* a full-width scope from y down to the panel bottom, only if it is at least PSC_WIN_MIN_H tall */
+static void scope_fill_below(int flat, int y)
+{
+    int h = (L_py1 - 4) - y;
+    if (h >= PSC_WIN_MIN_H)
+        scope_window(flat, 12, y, 216, h);
+}
+static void draw_title_row(const poli_nav_view_t *v, const char *title, const char *sa, const char *sb)
+{
+    int sh = seg_h(), sw = seg_w(sa, sb, 48), y = L_py0 + 4, trh = title_row_h();
+    panel(4, L_py0, 232, L_py1 - L_py0, 1);
+    g_text(12, y + (trh - th(E_PT)) / 2, title, E_PT, COL_CREAM);
+    segment(228 - 2 * sw - 4, y + (trh - sh) / 2, sw, sh, !v->switch_on, sa);
+    segment(228 - sw, y + (trh - sh) / 2, sw, sh, v->switch_on, sb);
+    CONT(5, L_py0 + 1, 230, L_py1 - L_py0 - 2);
+}
+/* four bars with their values (as FILTER), then the scope (FILTER EG) or shape + scope (AMP EG) under them */
+static void draw_eg_page(const poli_nav_view_t *v, const char *title)
+{
+    const char *lab[4];
+    int y, rh, i, lw, py, ph;
+    lab[0] = tr("ATTACK", "АТАКА");
+    lab[1] = tr("DECAY", "ЗАТУХ.");
+    lab[2] = tr("SUSTAIN", "ПЬЕД.");
+    lab[3] = tr("RELEASE", "ПОСЛЕЗВ");
+    draw_title_row(v, title, "1", tr("RPT", "ПОВТ"));
+    amp_boxes(&y, &rh, &py, &ph);
+    lw = maxw(lab[0], lab[1], lab[2], lab[3]);
+    for (i = 0; i < 4; i++)
+        labeled_bar(y + i * rh, lw, lab[i], v->slot_pos[i], 127);
+    scope_window(v->flat, 12, py, 216, ph);   /* AMP EG (8): shape | scope; FILTER EG (7): scope */
+}
+static void draw_amp_eg(const poli_nav_view_t *v)
+{
+    draw_eg_page(v, tr("AMP EG", "ОГИБ. У"));
+}
+#endif
+
 
 
 static uint16_t spec_shown[SMK_SA_BARS];
@@ -1900,20 +2024,6 @@ static void spectrum_paint(void)
 }
 
 #endif
-static void draw_amp_eg(const poli_nav_view_t *v)
-{
-    const char *title = tr("AMP EG", "ОГИБ. У");
-    const char *sa = "1", *sb = tr("RPT", "ПОВТ");
-    int sh = seg_h(), sw = seg_w(sa, sb, 48), y = L_py0 + 4, trh = title_row_h();
-    panel(4, L_py0, 232, L_py1 - L_py0, 1);
-    g_text(12, y + (trh - th(E_PT)) / 2, title, E_PT, COL_CREAM);
-    segment(228 - 2 * sw - 4, y + (trh - sh) / 2, sw, sh, !v->switch_on, sa);
-    segment(228 - sw, y + (trh - sh) / 2, sw, sh, v->switch_on, sb);
-    CONT(5, L_py0 + 1, 230, L_py1 - L_py0 - 2);
-    scope_prepare();
-    ampenv_paint_plot();
-    psc_shown_quiet[1] = psc_fr.quiet;
-}
 
 /* Every voice window uses this panel: 1 px orange frame at x=4 and
  * x=235, top at L_py0, bottom at L_py1-1. Partial 240-wide blits are
@@ -1977,24 +2087,30 @@ static void env_blit_plot(int y, int h, void (*paint)(void))
 void poli_ui_ampenv_poll(uint32_t now)
 {
     poli_nav_view_t v;
-    int x, y, w, h;
-    if (poli_preset_mode() == PV_MODE_SAVE)
-        return;
+    poli_preset_view_t pv;
+    if (poli_preset_mode() != PV_MODE_NONE)
+        return;                         /* save screen or the preset bar is up */
     poli_nav_view(&v);
-    if (v.xtra >= 0 || v.flat != 8)
-        return;                         /* merge: an EXTRAS window covers the AMP EG scope */
+    if (v.xtra >= 0 || v.flat == 5 || v.flat != psc_win.flat || psc_win.h < 8)
+        return;                         /* no scope box on this window (FILTER has its own poll) */
+    poli_preset_view(&pv);
+    if (v.msg || pv.msg)
+        return;                         /* a message is over the panel: leave it */
     if (ampenv_last_ms != 0u && now - ampenv_last_ms < (uint32_t)SMK_AMPENV_PERIOD_MS)
         return;
     ampenv_last_ms = now ? now : 1u;
     scope_prepare();
-    if (psc_fr.quiet && psc_shown_quiet[1])
-        return;                         /* silence already on screen: no blit */
+    if (psc_fr.quiet && psc_shown_quiet[1] && v.flat != 8)
+        return;                         /* silence already on screen: no blit (AMP EG: the dot may still move) */
+    if (psc_fr.quiet && psc_shown_quiet[1] && v.flat == 8) {
+        poli_ampenv_view_t ev;
+        polivoks_ampenv_view(&ev);
+        if (ev.stage == POLI_AMPENV_IDLE)
+            return;                     /* AMP EG: silent and the envelope idle */
+    }
     psc_shown_quiet[1] = psc_fr.quiet;
     layout();
-    ampenv_plot_rect(&x, &y, &w, &h);
-    if (w < 8 || h < 8)
-        return;
-    env_blit_plot(y, h, ampenv_paint_plot);
+    env_blit_plot(psc_win.y, psc_win.h, v.flat == 8 ? ampenv_paint_plot : scope_paint_win);
 }
 
 
@@ -2200,8 +2316,12 @@ static void paint_body(const poli_nav_view_t *v)
     case 6: onoff_window(v, tr("FILTER MOD", "МОД. ФИЛЬТРА"), tr("FROM MOD", "ОТ МОД."), tr("BASS", "БАС"),
                          tr("VELOCITY", "СИЛА")); break;
     case 7:
+#if BOARD_SMK37
+        draw_eg_page(v, tr("FILTER EG", "ОГИБ. Ф")); break;
+#else
         bar_window(v, tr("FILTER EG", "ОГИБ. Ф"), "1", tr("RPT", "ПОВТ"),
                    tr("ATTACK", "АТАКА"), tr("DECAY", "ЗАТУХ."), tr("SUSTAIN", "ПЬЕД."), tr("RELEASE", "ПОСЛЕЗВ")); break;
+#endif
     case 8:
 #if BOARD_SMK37
         draw_amp_eg(v); break;

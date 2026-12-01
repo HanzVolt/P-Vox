@@ -309,6 +309,56 @@ int main(void)
         }
         polivoks_ampenv_view(&ev);
         expect("C_amp_idle", ev.stage == POLI_AMPENV_IDLE, "key up, release over: the envelope view is idle");
+        {   /* v1.3n: the AMP EG page shows A/D/S/R with values and the envelope shape; a knob changes both */
+            static uint16_t e0[240 * 240];
+            int sx, sy, sw, sh, ry0 = L_py0 + 4 + title_row_h(), dbar, dshape, k, okk = 1;
+            ampenv_shape_rect(&sx, &sy, &sw, &sh);
+            for (k = 0; k < 4; k++) {
+                int before = poli_nav_pos(SLOT_ATK_A + k);
+                poli_ui_draw();
+                memcpy(e0, fb, sizeof fb);
+                poli_nav_knob(k, before > 64 ? -20 : 20);
+                poli_ui_draw();
+                dbar = region_diff(e0, fb, ry0, sy - 1);
+                dshape = 0;
+                { int xx, yy; for (yy = sy; yy < sy + sh; yy++) for (xx = sx; xx < sx + sw; xx++) if (e0[yy * 240 + xx] != fb[yy * 240 + xx]) dshape++; }
+                snprintf(d, sizeof d, "K%d: %s %d -> %d; value row %d px, shape %d px changed", k + 1,
+                         k == 0 ? "ATTACK" : k == 1 ? "DECAY" : k == 2 ? "SUSTAIN" : "RELEASE", before, poli_nav_pos(SLOT_ATK_A + k), dbar, dshape);
+                if (!(poli_nav_pos(SLOT_ATK_A + k) != before && dbar > 0 && dshape > 0)) okk = 0;
+                expect(k == 0 ? "C_amp_adsr_k1" : k == 1 ? "C_amp_adsr_k2" : k == 2 ? "C_amp_adsr_k3" : "C_amp_adsr_k4", okk, d);
+            }
+        }
+    }
+    /* v1.3n: the scope under the controls of MIXER (5), FILTER EG (8) and AMP MOD (10): a held key moves it from the
+     * poll, nothing outside its box changes, and in silence it rests as a flat line with no blit */
+    {
+        static const int turns[3] = { 4, 7, 9 };
+        static const char *names[3] = { "C_scope_mixer", "C_scope_filter_eg", "C_scope_amp_mod" };
+        static uint16_t a[240 * 240], b[240 * 240];
+        int t;
+        for (t = 0; t < 3; t++) {
+            int y, h, in, out, still;
+            poli_nav_home();
+            for (i = 0; i < turns[t]; i++) poli_nav_select_turn(1);
+            render_ms(400);
+            poli_ui_draw();
+            memcpy(a, fb, sizeof fb);
+            y = psc_win.y; h = psc_win.h;
+            polivoks_panel(1u, 0, 0, 0, 0, 0, 0, 0, 0, 0);
+            render_ms(300);
+            poli_ui_ampenv_poll(20000u + 1000u * (uint32_t)t);
+            memcpy(b, fb, sizeof fb);
+            in = region_diff(a, b, y, y + h - 1);
+            out = region_diff(a, b, 0, y - 1) + region_diff(a, b, y + h, 239);
+            polivoks_panel(0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
+            render_ms(3000);
+            poli_ui_ampenv_poll(20300u + 1000u * (uint32_t)t);
+            memcpy(a, fb, sizeof fb);
+            poli_ui_ampenv_poll(20400u + 1000u * (uint32_t)t);
+            still = region_diff(a, fb, 0, 239);
+            snprintf(d, sizeof d, "scope %dx%d at y %d: a held key %d px in the box, %d outside; silence then %d px", psc_win.w, h, y, in, out, still);
+            expect(names[t], psc_win.flat == turns[t] && h >= 24 && in > 0 && out == 0 && still == 0, d);
+        }
     }
     /* analyser: a 1 kHz sine lights bars, silence rests at the floor; EXTRAS pages keep their footer */
     {
