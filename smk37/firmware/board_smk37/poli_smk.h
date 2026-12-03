@@ -225,6 +225,32 @@ static void smk_live_write(int k, int32_t v)
     poli_nav_adsr_shadow(1, k, v);
 }
 
+/* v1.3q: a knob or MIDI CC edit of cutoff, resonance or an amp A/D/S/R value (poli_nav.c NAV_USER_EDIT) releases the
+ * fader that owns that value in the current bank: it is no longer armed, its live ramp stops, and its "last reading" is
+ * the position it has now. smk_fader_cut_take / _res_take / _env_take then arm it again only when the steadied 10-bit
+ * median really moves (smk_steady_update, same rule as a bank switch), and the engine follows the fader from then on.
+ * Disarm first, so the 1 ms tick cannot write the old fader position over the knob value. The other bank's faders were
+ * already released by the bank switch, so only the current bank is looked at. */
+static void smk_fader_release(int kind)
+{
+    int k;
+    if (smk_fader_bank == SMK_FADER_BANK_A) {
+        if (kind == SLOT_CUT) k = 0;
+        else if (kind == SLOT_RES) k = 1;
+        else return;
+    } else {
+        if (kind < SLOT_ATK_A || kind > SLOT_REL_A) return;
+        k = kind - SLOT_ATK_A;
+    }
+    smk_fad_arm[k] = 0;
+    smk_live_run[k] = 0;
+    if (k == 0 && smk_fader_bank == SMK_FADER_BANK_A)
+        smk_cut_run = 0;
+    smk_live_tgt[k] = 0;
+    smk_fad_shown[k] = (uint8_t)smk_val7_of_med(fm1_in.fad_med[k]);
+    smk_fad_last[k] = smk_fad_shown[k];
+}
+
 static void smk_live_start_or_retarget(int k, int32_t tgt)
 {
     int was = smk_live_run[k];

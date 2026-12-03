@@ -9,7 +9,7 @@ SMKHDR := $(ROOT)/firmware/board_smk37
 
 .PHONY: test test-san clean
 
-test: $(OUT)/test_fcore $(OUT)/test_voice $(OUT)/test_nav $(OUT)/test_safety $(OUT)/test_env $(OUT)/test_rpt_eg $(OUT)/test_tune $(OUT)/test_preset $(OUT)/test_fader_cut $(OUT)/test_fader_resp $(OUT)/test_pad_spectrum $(OUT)/test_fader_steady $(OUT)/test_legato $(OUT)/test_amp_env $(OUT)/test_adsr_plot $(OUT)/test_border $(OUT)/test_spectrum $(OUT)/test_bend $(OUT)/test_merge $(OUT)/test_padrec $(OUT)/test_drumstep $(OUT)/test_seq64 $(OUT)/test_seq_tr $(OUT)/test_playgen $(OUT)/test_drumsmp $(OUT)/test_arpsync $(OUT)/test_usbcin5 $(OUT)/test_usbcin5_ldr $(OUT)/test_seqcursor $(OUT)/test_sub $(OUT)/test_penv $(OUT)/test_seqmem $(OUT)/test_drumusr $(OUT)/test_c2guard $(OUT)/test_cutglide
+test: $(OUT)/test_fcore $(OUT)/test_voice $(OUT)/test_nav $(OUT)/test_safety $(OUT)/test_env $(OUT)/test_rpt_eg $(OUT)/test_tune $(OUT)/test_preset $(OUT)/test_fader_cut $(OUT)/test_fader_resp $(OUT)/test_pad_spectrum $(OUT)/test_fader_steady $(OUT)/test_legato $(OUT)/test_amp_env $(OUT)/test_adsr_plot $(OUT)/test_border $(OUT)/test_spectrum $(OUT)/test_bend $(OUT)/test_merge $(OUT)/test_padrec $(OUT)/test_drumstep $(OUT)/test_seq64 $(OUT)/test_seq_tr $(OUT)/test_playgen $(OUT)/test_drumsmp $(OUT)/test_arpsync $(OUT)/test_usbcin5 $(OUT)/test_usbcin5_ldr $(OUT)/test_seqcursor $(OUT)/test_sub $(OUT)/test_penv $(OUT)/test_seqmem $(OUT)/test_drumusr $(OUT)/test_c2guard $(OUT)/test_cutglide $(OUT)/test_knob_fader
 	mkdir -p $(OUT)/wav $(OUT)/logs
 	$(OUT)/test_fcore $(OUT)/wav | tee $(OUT)/logs/test_fcore.log
 	$(OUT)/test_voice $(OUT)/wav | tee $(OUT)/logs/test_voice.log
@@ -46,8 +46,9 @@ test: $(OUT)/test_fcore $(OUT)/test_voice $(OUT)/test_nav $(OUT)/test_safety $(O
 	$(OUT)/test_seqmem | tee $(OUT)/logs/test_seqmem.log
 	$(OUT)/test_c2guard | tee $(OUT)/logs/test_c2guard.log
 	$(OUT)/test_cutglide | tee $(OUT)/logs/test_cutglide.log
+	$(OUT)/test_knob_fader | tee $(OUT)/logs/test_knob_fader.log
 
-test-san: $(OUT)/test_fcore_san $(OUT)/test_voice_san $(OUT)/test_nav_san $(OUT)/test_safety_san $(OUT)/test_env_san $(OUT)/test_rpt_eg_san $(OUT)/test_tune_san $(OUT)/test_preset_san $(OUT)/test_fader_cut_san $(OUT)/test_fader_resp_san $(OUT)/test_pad_spectrum_san $(OUT)/test_fader_steady_san $(OUT)/test_legato_san $(OUT)/test_amp_env_san $(OUT)/test_adsr_plot_san $(OUT)/test_border_san $(OUT)/test_spectrum_san $(OUT)/test_bend_san $(OUT)/test_merge_san $(OUT)/test_padrec_san $(OUT)/test_drumstep_san $(OUT)/test_seq64_san $(OUT)/test_seq_tr_san $(OUT)/test_playgen_san $(OUT)/test_playgen_asan $(OUT)/test_drumsmp_san $(OUT)/test_arpsync_san $(OUT)/test_usbcin5_san $(OUT)/test_usbcin5_ldr_san $(OUT)/test_seqcursor_san $(OUT)/test_sub_san $(OUT)/test_penv_san $(OUT)/test_seqmem_san $(OUT)/test_drumusr_san $(OUT)/test_c2guard_san $(OUT)/test_cutglide_san
+test-san: $(OUT)/test_fcore_san $(OUT)/test_voice_san $(OUT)/test_nav_san $(OUT)/test_safety_san $(OUT)/test_env_san $(OUT)/test_rpt_eg_san $(OUT)/test_tune_san $(OUT)/test_preset_san $(OUT)/test_fader_cut_san $(OUT)/test_fader_resp_san $(OUT)/test_pad_spectrum_san $(OUT)/test_fader_steady_san $(OUT)/test_legato_san $(OUT)/test_amp_env_san $(OUT)/test_adsr_plot_san $(OUT)/test_border_san $(OUT)/test_spectrum_san $(OUT)/test_bend_san $(OUT)/test_merge_san $(OUT)/test_padrec_san $(OUT)/test_drumstep_san $(OUT)/test_seq64_san $(OUT)/test_seq_tr_san $(OUT)/test_playgen_san $(OUT)/test_playgen_asan $(OUT)/test_drumsmp_san $(OUT)/test_arpsync_san $(OUT)/test_usbcin5_san $(OUT)/test_usbcin5_ldr_san $(OUT)/test_seqcursor_san $(OUT)/test_sub_san $(OUT)/test_penv_san $(OUT)/test_seqmem_san $(OUT)/test_drumusr_san $(OUT)/test_c2guard_san $(OUT)/test_cutglide_san $(OUT)/test_knob_fader_san
 	mkdir -p $(OUT)/wav $(OUT)/logs
 	$(OUT)/test_fcore_san $(OUT)/wav | tee $(OUT)/logs/test_fcore_san.log
 	$(OUT)/test_voice_san $(OUT)/wav | tee $(OUT)/logs/test_voice_san.log
@@ -85,6 +86,7 @@ test-san: $(OUT)/test_fcore_san $(OUT)/test_voice_san $(OUT)/test_nav_san $(OUT)
 	$(OUT)/test_seqmem_san | tee $(OUT)/logs/test_seqmem_san.log
 	$(OUT)/test_c2guard_san | tee $(OUT)/logs/test_c2guard_san.log
 	$(OUT)/test_cutglide_san | tee $(OUT)/logs/test_cutglide_san.log
+	$(OUT)/test_knob_fader_san | tee $(OUT)/logs/test_knob_fader_san.log
 
 $(OUT)/test_fcore: test_fcore.c $(FW)/poli_fcore.c $(FW)/poli_fcore.h wav_write.h
 	mkdir -p $(OUT)
@@ -410,3 +412,19 @@ $(OUT)/test_cutglide: $(CUTGLIDE_DEPS)
 $(OUT)/test_cutglide_san: $(CUTGLIDE_DEPS)
 	mkdir -p $(OUT)
 	$(CC) $(SANCFLAGS) -Wno-unused-function test_cutglide.c -lm -o $@
+
+# v1.3q: knob / CC edit releases the Elite fader. Real board layer (poli_smk.h) with stubbed pad LEDs and clock.
+KNOBFADER_FLAGS := -DBOARD_SMK37=1 -DSMK_SPEC_HOST_FEED -Wno-unused-function -Wno-int-to-pointer-cast -I$(ROOT)/firmware/gen
+KNOBFADER_DEPS := test_knob_fader.c $(SMKHDR)/poli_smk.h $(FW)/polivoks_limited.c $(FW)/poli_nav.c $(FW)/poli_preset.c $(FW)/volt.c
+$(OUT)/test_knob_fader: $(KNOBFADER_DEPS)
+	mkdir -p $(OUT)
+	$(CC) $(HOSTCFLAGS) $(KNOBFADER_FLAGS) test_knob_fader.c -lm -o $@
+$(OUT)/test_knob_fader_san: $(KNOBFADER_DEPS)
+	mkdir -p $(OUT)
+	$(CC) $(SANCFLAGS) $(KNOBFADER_FLAGS) test_knob_fader.c -lm -o $@
+# Before-measurement (not part of make test): the same test with the hook off = v1.3p behaviour; it must show the bug.
+.PHONY: test-knob-fader-before
+test-knob-fader-before:
+	mkdir -p $(OUT)/logs
+	$(CC) $(HOSTCFLAGS) $(KNOBFADER_FLAGS) -DNO_HOOK test_knob_fader.c -lm -o $(OUT)/test_knob_fader_before
+	$(OUT)/test_knob_fader_before | tee $(OUT)/logs/test_knob_fader_before.log

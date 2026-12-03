@@ -40,6 +40,8 @@ static void app_idle(void);
 #if BOARD_SMK37
 static void smk_fader_ms_tick(void);
 #define SMK_CUT_MS_TICK() smk_fader_ms_tick()
+static void smk_fader_release(int kind);                 /* v1.3q: a knob / CC edit releases that fader (poli_smk.h) */
+#define POLI_NAV_USER_EDIT(k) smk_fader_release(k)
 #endif
 void polivoks_cut_ms_tick(void);
 #define APP_CUT_GLIDE_TICK() polivoks_cut_ms_tick()   /* v1.3m: platform.c TIMER5, once a real ms */

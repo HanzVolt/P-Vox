@@ -426,6 +426,16 @@ void poli_nav_adsr_shadow(int which, int stage, int32_t v)
     adsr_v[which][stage] = v;
 }
 
+/* v1.3q: a knob turn or a MIDI CC on cutoff, resonance or an amp A/D/S/R value takes the matching Elite fader back
+ * out of "armed", so the 1 ms fader follower stops writing the old fader position over the new value. The hook is the
+ * board's (volt.c defines POLI_NAV_USER_EDIT on the Elite); with no board hook (FM-1, host tests) it does nothing.
+ * Not used by a preset load (poli_nav_patch_set), by the faders' own poli_nav_cc_live, or by poli_nav_reflect_slot. */
+#ifndef POLI_NAV_USER_EDIT
+#define POLI_NAV_USER_EDIT(kind) ((void)(kind))
+#endif
+#define NAV_USER_EDIT(kind) do { int ue_ = (kind); \
+    if (ue_ == SLOT_CUT || ue_ == SLOT_RES || (ue_ >= SLOT_ATK_A && ue_ <= SLOT_REL_A)) POLI_NAV_USER_EDIT(ue_); } while (0)
+
 static uint8_t nav_cut_snap;   /* v1.3m: 1 inside a preset load / patch set: the cutoff is set at once */
 static void apply_kind(int kind, int dv)
 {
@@ -841,6 +851,7 @@ void poli_nav_knob(int index, int steps)
     if (kind != SLOT_EMPTY && kind != SLOT_EXT)
         steps = nav_accel(index, steps, nav_khi(kind) - nav_klo(kind));
     if (steps == 0) return;
+    NAV_USER_EDIT(kind);        /* v1.3q: release the fader before the knob value is written */
     apply_kind(kind, steps);
     nav_gen++;
 }
@@ -1189,6 +1200,7 @@ static void nav_cc_apply(uint8_t cc, uint8_t val, int full_redraw)
                 if (p < lo) p = lo;
                 if (p > hi) p = hi;
                 pos[kind] = (int16_t)p;
+                if (full_redraw) NAV_USER_EDIT(kind);   /* v1.3q: MIDI CC (not the faders' cc_live) */
                 apply_kind(kind, 0);
                 if (full_redraw) nav_gen++;
                 else nav_val_gen++;
